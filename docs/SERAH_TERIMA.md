@@ -73,6 +73,28 @@ Catatan penting saat memecah:
   menjadi `core/51` s/d `core/65`.
 - `core/90_all.lua` sudah **dihapus** setelah modul terakhir diambil.
 
+### Verifikasi independen (2026-12-07, oleh reviewer terpisah)
+
+Diperiksa ulang tanpa memakai klaim pekerja:
+
+| Cek | Hasil |
+|---|---|
+| SHA256 build vs sumber vs modul | sama, `29B99F01...793D` |
+| Build ulang dari 29 modul | hash tetap sama (bisa direproduksi) |
+| `build.ps1 -Verify -Against` | IDENTIK, 7127 baris, 29 modul |
+| `check2.js` | SYNTAX OK |
+| `tools/checklocals.js` | LOCALS OK, **114 local aktif** (batas 200) |
+| Push ke GitHub | `main` = `cdbbdae`, SHA256 raw = `29B99F01...793D` |
+
+Fakta lokal: 901 deklarasi `local` di seluruh file, tetapi hanya **114 yang
+hidup bersamaan** di chunk utama. Sisanya register fungsi masing-masing.
+Ini sebabnya memecah file 29 bagian **tidak** menurunkan angka 114: hasil
+build tetap satu chunk. Yang menurunkan hanya `do..end` di `ui/96_page_fill`.
+
+`tools/checklocals.js` menghitung local AKTIF (peak), bukan deklarasi.
+Kalau angka ini mendekati 200 setelah penambahan fitur, itu peringatan
+nyata. Cek exit code: 0 OK, 1 sintaks gagal, 2 lewat batas.
+
 ### Peta modul (urutan include = urutan eksekusi)
 
 ```
