@@ -48,33 +48,74 @@ Kalau tidak identik, jangan push.
 
 ## 3. Kondisi saat ini (PENTING)
 
-**TAHAP 1 SELESAI (2026-12-07).** Skrip asli sudah disalin utuh sebagai satu
-modul: `core/90_all.lua`, dan `main.lua` hanya berisi
-`--@include core/90_all.lua`.
+**TAHAP 1 + TAHAP 2 SELESAI (2026-12-07).** Skrip asli sudah dipecah menjadi
+**29 modul** di `core/` dan `ui/`, dan hasil build tetap **byte-identik**
+dengan sumber asli.
 
 Bukti:
-- Ukuran asli terukur: **7127 baris / 248.033 byte** (angka "6472 baris" di
-  dokumen lama sudah usang).
-- Encoding asli: UTF-8 tanpa BOM, line ending **LF saja** (0 CRLF).
+- Ukuran asli terukur: **7127 newline / 7128 elemen split-LF / 248.033 byte**
+  (angka "6472 baris" di dokumen lama = baris non-kosong, bukan total baris).
+- Encoding: UTF-8 tanpa BOM, line ending **LF saja** (0 CRLF).
 - SHA256 asli = hasil build =
   `29B99F013FA9DE48CF39F8B0F61171B9E46636FAEF1EAF42A2D70817E681793D`.
 - `.\build.ps1 -Verify -Against "E:\Project_Script\SCRIPT_V4.2\the_forge_v1.lua"`
-  mencetak **IDENTIK** (7127 baris, 1 modul).
-- `node check2.js` -> SYNTAX OK, `node checklocals.js` -> LOCALS OK,
-  `node boot.js ... test204.lua` -> hasil sesuai harapan (diuji di mock).
+  mencetak **IDENTIK** (7127 baris, 29 modul).
+- Jumlah byte 29 modul = 248.033 (tepat sama dengan sumber).
+- `check2.js` -> SYNTAX OK, `tools/checklocals.js` -> LOCALS OK,
+  `boot.js ... test204.lua` -> sesuai harapan (diuji di mock, bukan di game).
 
-Catatan: `core/00_guard.lua` lama **bukan** guard asli (ia memakai `os.time`,
-8 detik, key `orvix_boot_guard`, tanpa force-boot dan tanpa `__OrvixUnload`).
-File itu sudah dipindah ke `backup/legacy_00_guard.lua` agar tidak ikut build.
-Guard yang benar ada di dalam `core/90_all.lua` (baris 32-58).
+Catatan penting saat memecah:
+- Batas `-- ===== LOGIKA UTAMA =====` (dulu baris 1963) **bukan** batas modul
+  yang sah: baris 1694 membuka `do` dan 2065 menutupnya. Potongan yang benar
+  adalah sampai 2066, sehingga `ui/96_page_fill.lua` berisi 379 baris
+  (termasuk `setPage`, monitor, dan `unload`).
+- Blok sisa `LOGIKA UTAMA` (5028 baris) dipecah per sub-header `-- ----...----`
+  menjadi `core/51` s/d `core/65`.
+- `core/90_all.lua` sudah **dihapus** setelah modul terakhir diambil.
 
-Langkah berikutnya yang benar:
+### Peta modul (urutan include = urutan eksekusi)
 
-1. Pecah `core/90_all.lua` bertahap per bagian (blok `-- ===== ... =====`),
-   setiap langkah harus tetap IDENTIK. Kalau tidak identik, batalkan langkah itu.
-2. Jangan mengubah logika saat memecah.
+```
+core/00_boot.lua          1-  79   services + penjaga re-entry + __OrvixUnload
+core/10_conns.lua        80- 148   conns/track, palet, helper Instance
+core/20_config.lua      149- 477   cfg, TIERS, persist, logForge, status
+core/30_actions.lua     478- 586   setRaidMode, tabel ACTIONS
+ui/40_logo.lua          587- 710   LOGO_FILE/base64 + decode
+ui/41_logo_tail.lua     711- 746   monogram, brandMark
+ui/50_shell.lua         747- 879   window shell (gui, win, viewport)
+ui/60_drag.lua          880- 985   drag/resize, setOpen
+ui/70_icons.lua         986-1066   ikon menu dari Frame
+ui/80_nav.lua          1067-1149   navigasi sidebar
+ui/90_page.lua         1150-1261   pages, rowBase, toggleRow
+ui/95_components.lua   1262-1687   cardBox, slider, select, runAction
+ui/96_page_fill.lua    1688-2066   isi 5 halaman + monitor + setPage + unload
+core/51_arena_core.lua 2067-2718   mesin arena (hover, ayunan, tool)
+core/52_arena_portal.lua 2719-3306 rute portal + masuk arena
+core/53_arena_cycle.lua 3307-3437  fullCycle
+core/54_raid_setup.lua 3438-3643   tabel raid, remote, starting
+core/55_raid_route.lua 3644-3987   rute masuk raid, deteksi arena
+core/56_raid_gui.lua   3988-4233   cari tombol GUI raid, klik terverifikasi
+core/57_raid_isle.lua  4234-4269   kembali ke pulau (GoToIsland)
+core/58_ticket_stash.lua 4270-4313 baca tiket dari Stash
+core/59_ticket_open.lua 4314-5140  buka tas otomatis, scan semua tab
+core/60_ticket_replica.lua 5141-5445 ReplicaWrite + parser
+core/61_ticket_poll.lua 5446-5503  pengecekan tiket berkala
+core/62_retry.lua      5504-5816   penanda sukses retry, hitungan retry
+core/63_mob_scan.lua   5817-6073   scan mob raid, hitung mob
+core/64_raid_step.lua  6074-6748   raid.step + state machine raid
+core/65_asura_farm.lua 6749-6990   farm Asura untuk auto raid
+core/99_start.lua      6991-7127   wiring akhir + start
+```
 
-**Jangan memecah sambil mengubah logika.** Dua perubahan sekaligus membuat
+### Alat bantu baru
+
+- `tools/split.ps1` - memecah SATU blok dari ekor `90_all.lua` + rollback
+  otomatis bila verifikasi gagal (dipakai 29x, semua lolos).
+- `tools/checklocals.js` - cek LOCALS pada file HASIL BUILD (versi harness
+  `checklocals.js` meng-hardcode path `SCRIPT_V4.2`, sehingga tidak menguji
+  hasil build kita).
+
+**Jangan mengubah logika saat memecah.** Dua perubahan sekaligus membuat
 penyebab bug tidak bisa dilacak.
 
 ---

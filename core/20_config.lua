@@ -1,0 +1,329 @@
+-- ===== KONFIGURASI RUNTIME =====
+-- Nilai awal harus sama dengan default kontrol di halaman Combat, karena
+-- set() memanggil ACTIONS saat UI dibangun.
+local cfg = {
+	scanRadius = 200,
+	tier = 4,
+	-- Dodge: menjauh saat HP karakter rendah.
+	dodge = false,
+	dodgeHp = 25,      -- persen HP karakter
+	dodgeDist = 40,    -- studs menjauh
+	-- Anti fall: angkat karakter bila jatuh melewati batas.
+	antiFall = true,
+	fallLimit = 100,   -- Y di bawah -nilai ini dianggap jatuh
+	fallLift = 50,     -- Y tujuan setelah diangkat
+	-- Melayang menghampiri bos (bukan teleport instan).
+	glide = true,
+	glideHeight = 10,
+	glideSpeed = 35,
+	engageRange = 14,
+	faceDown = true,
+	-- Senjata & ayunan otomatis.
+	autoWeapon = true,
+	-- Nyalakan mesin otomatis berdasarkan PLACE, bukan sembarang tempat.
+	-- Place 84980181568016 = arena raid. Di pulau utama tidak dinyalakan
+	-- apa pun, supaya tidak salah tempat.
+	autoResume = true,
+	-- Place ID arena raid (dari log Roblox).
+	raidPlaceId = "84980181568016",
+	-- Antrekan ulang script setiap teleport (queue_on_teleport).
+	-- Bila OFF, kamu harus menjalankan script manual setelah pindah place.
+	rejoinOnTeleport = true,
+	autoSwing = true,
+	swingDelay = 0.35,
+	-- Raid: hanya UI untuk sekarang, belum ada logika.
+	raid = false,
+	raidTier = 1,
+	raidRetry = false,
+	-- Mode raid. false = Raid Biasa (scan/bunuh/retry saja),
+	-- true = Auto Raid (siklus tiket + farm Asura + masuk arena).
+	-- UI belum memakai ini; mesin menyusul.
+	autoRaid = false,
+	-- Target tiket untuk Auto Raid.
+	targetTiket = 7,
+	-- RIWAYAT TIKET LINTAS PLACE
+	--
+	-- Stash hanya bisa dibaca di pulau utama. Begitu masuk arena raid,
+	-- menu inventory tidak tersedia sehingga tiket tidak bisa dipindai.
+	--
+	-- Karena itu angka terakhir yang terbaca SAH di pulau dibawa masuk:
+	--   tiketIsland : jumlah tiket saat terakhir terbaca di pulau
+	--   tiketUsed   : berapa kali tiket terpakai sejak pembacaan itu
+	--
+	-- Nilai "sekarang" di arena = tiketIsland - tiketUsed. Tidak ada
+	-- pemindaian Stash di arena; pengurangan dilakukan dari kejadian yang
+	-- benar-benar memakai tiket (Activate sukses dan retry diterima).
+	--
+	-- Disimpan ke state karena teleport memuat ulang script.
+	tiketIsland = nil,
+	tiketUsed = 0,
+	tiketIslandAt = 0,
+	-- Umur riwayat (os.time saat terbaca sah). Dipakai untuk mencegah
+	-- script memakai angka lama terus-menerus: riwayat yang terlalu tua
+	-- dianggap tidak layak, sehingga Auto Raid tidak "stuck" di nilai
+	-- tiket dari putaran sebelumnya.
+	tiketAt = 0,
+	-- Jeda sebelum entry ulang setelah mati atau setelah menang wave 10.
+	--
+	-- Jeda sebelum menekan retry, dihitung sejak layar hasil MUNCUL.
+	--
+	-- Di game, layar hasil menampilkan reward satu per satu dengan jeda.
+	-- Bila retry ditekan terlalu cepat, layar langsung tertutup dan item
+	-- yang belum tampil bisa hilang. Karena itu kita beri waktu agar
+	-- animasi reward selesai dulu.
+	--
+	-- Ini jeda minimum; kalau tombol Retry belum bisa ditekan pada detik
+	-- itu, script menunggu sampai tombolnya siap.
+	retryDelay = 8,
+	-- Batas total waktu mencoba entry setelah layar muncul (detik).
+	retryWindow = 25,
+
+	-- ---------- SELL ----------
+	-- UI dulu; mesin penjualan belum dipasang.
+	sellEnabled = false,
+	-- 1 = Batu Rune (satu-satunya kategori untuk sekarang).
+	sellCategory = 1,
+	-- Nama rune yang dipilih di dropdown. Kosong = belum dipilih.
+	sellRune = "",
+	-- Isi dropdown, diisi dari Stash saat pengguna menekan MUAT.
+	sellRunes = {},
+}
+
+-- Pilihan tier Asura di gate. UI menampilkan nomor, engine memakai angkanya.
+local TIERS = {"Tier 1", "Tier 2", "Tier 3", "Tier 4"}
+
+-- Pilihan tier Raid 1..15. Belum ada logika: isinya hanya UI.
+local RAID_TIERS = {}
+for i = 1, 15 do RAID_TIERS[i] = "Tier " .. i end
+
+-- Deklarasi maju: ACTIONS dibuat sebelum mesin arena didefinisikan.
+local arenaStart, arenaStop
+local raidStart, raidStop
+local setStatusText = function() end
+local setStateText = function() end
+local setKillText = function() end
+local setLogText = function() end
+local setModeText = function() end
+local setTiketText = function() end
+-- Sell: kategori & penerap visibilitas baris rune. Dideklarasikan maju
+-- karena ACTIONS (dibuat sebelum UI) memanggilnya.
+local SELL_CATEGORIES = {"Batu Rune"}
+local applySellCategory = function() end
+-- Tabel `raid` didefinisikan jauh di bawah (mesin raid), sedangkan tombol
+-- Sell di halaman Combat sudah membutuhkannya saat diklik. Tanpa
+-- deklarasi maju ini, callback melihat `raid` sebagai nil:
+--   attempt to index a nil value (global 'raid')
+local raid = nil
+local asuraToggleRef
+local raidToggleRef
+local setStatus = function() end
+local logForge = function() end
+local setPage = function() end
+
+-- ------------------------------------------------------------
+-- REJOIN & STATE PERSISTEN
+-- ------------------------------------------------------------
+-- The Forge memakai beberapa place: pulau utama, arena raid, pulau guild.
+-- Setiap pindah place, SEMUA script di executor mati. Agar UI dan mesin
+-- muncul lagi sendiri, state disimpan ke file lalu script diantrekan
+-- untuk dijalankan ulang lewat queue_on_teleport.
+--
+-- Velocity mendukung writefile, readfile, isfile, delfile,
+-- queue_on_teleport, queueonteleport, request (sudah diverifikasi).
+--
+-- SYARAT: isi `url` dengan URL tempat script ini di-host.
+-- Tanpa URL, rejoin tidak bisa jalan karena sesi baru tidak punya
+-- sumber kode untuk dijalankan.
+local persist = {
+	url = "https://raw.githubusercontent.com/ceguq/the_forge_v1/main/the_forge_v1.lua",
+	file = "forge_state.json",
+	-- Penanda sesi: satu nilai unik per kali script dimuat. Dipakai agar
+	-- auto-resume tidak menyalakan ulang mode yang baru saja dinyalakan
+	-- oleh sesi INI (penyebab Raid menyala sendiri setelah OFF).
+	session = tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999)),
+}
+
+function persist.available()
+	local w = genv.writefile or _G.writefile
+	local r = genv.readfile or _G.readfile
+	return type(w) == "function" and type(r) == "function"
+end
+
+-- Simpan mode aktif + pengaturan penting. Format sederhana key=value
+-- agar tidak butuh parser JSON.
+function persist.save(mode)
+	if not persist.available() then return false end
+	local w = genv.writefile or _G.writefile
+
+	local body = table.concat({
+		"mode=" .. tostring(mode or "off"),
+		"session=" .. tostring(persist.session),
+		"tier=" .. tostring(cfg.tier or 4),
+		"raidTier=" .. tostring(cfg.raidTier or 1),
+		"autoRaid=" .. tostring(cfg.autoRaid and "true" or "false"),
+		"targetTiket=" .. tostring(cfg.targetTiket or 7),
+		"tiketIsland=" .. tostring(cfg.tiketIsland or ""),
+		"tiketUsed=" .. tostring(cfg.tiketUsed or 0),
+		"tiketAt=" .. tostring(cfg.tiketAt or 0),
+		"raidRetry=" .. tostring(cfg.raidRetry and "true" or "false"),
+		"retryDelay=" .. tostring(cfg.retryDelay or 10),
+		"rejoinOnTeleport=" .. tostring(cfg.rejoinOnTeleport and "true" or "false"),
+		"height=" .. tostring(cfg.glideHeight or 10),
+		"speed=" .. tostring(cfg.glideSpeed or 35),
+		"scan=" .. tostring(cfg.scanRadius or 200),
+		"place=" .. tostring(game.PlaceId),
+		"time=" .. tostring(os.time()),
+	}, "\n")
+
+	local ok = pcall(w, persist.file, body)
+	return ok
+end
+
+function persist.read()
+	if not persist.available() then return nil end
+	local r = genv.readfile or _G.readfile
+	local ok, data = pcall(r, persist.file)
+	if not ok or type(data) ~= "string" then return nil end
+
+	local out = {}
+	for key, value in string.gmatch(data, "([%w_]+)=([^\n]*)") do
+		out[key] = value
+	end
+	return out
+end
+
+function persist.clear()
+	local d = genv.delfile or _G.delfile
+	if type(d) == "function" then pcall(d, persist.file) end
+end
+
+-- Pulihkan pengaturan dari file state.
+--
+-- HARUS didefinisikan lebih awal (sebelum UI dibangun), karena kontrol
+-- panel memakai nilai cfg sebagai nilai awal. Dulu fungsi ini baru
+-- didefinisikan di akhir file sehingga pemulihan terjadi SETELAH panel
+-- jadi lereng curam perlu ditangani khusus (lihat penanganan di bawah).
+-- seolah hilang setelah teleport.
+function persist.restoreSettings(st)
+	if not st then return end
+	if tonumber(st.tier) then cfg.tier = tonumber(st.tier) end
+	if tonumber(st.raidTier) then cfg.raidTier = tonumber(st.raidTier) end
+	if st.autoRaid == "true" then cfg.autoRaid = true end
+	if st.autoRaid == "false" then cfg.autoRaid = false end
+	if tonumber(st.targetTiket) then cfg.targetTiket = tonumber(st.targetTiket) end
+	if tonumber(st.tiketIsland) then cfg.tiketIsland = tonumber(st.tiketIsland) end
+	if tonumber(st.tiketUsed) then cfg.tiketUsed = tonumber(st.tiketUsed) end
+	if tonumber(st.tiketAt) then cfg.tiketAt = tonumber(st.tiketAt) end
+	if tonumber(st.height) then cfg.glideHeight = tonumber(st.height) end
+	if tonumber(st.speed) then cfg.glideSpeed = tonumber(st.speed) end
+	if tonumber(st.scan) then cfg.scanRadius = tonumber(st.scan) end
+	if st.raidRetry == "true" then cfg.raidRetry = true end
+	if tonumber(st.retryDelay) then cfg.retryDelay = tonumber(st.retryDelay) end
+	if st.rejoinOnTeleport == "false" then cfg.rejoinOnTeleport = false end
+end
+
+-- Pulihkan pengaturan SEKARANG, sebelum UI dibangun.
+-- Kalau ditunda sampai akhir file, panel sudah terlanjur memakai default.
+pcall(function()
+	local saved = persist.read()
+	if saved then persist.restoreSettings(saved) end
+end)
+
+-- Antrekan pemanggilan ulang script. Hanya berlaku bila url diisi.
+--
+-- PENTING: setiap place hanya boleh memasang antrean SEKALI.
+-- Tanpa penjagaan ini, executor menjalankan antrean, script dimuat ulang,
+-- memasang antrean lagi -> rekursi tak terbatas -> server memutus
+-- koneksi (Error Code 256).
+function persist.queueRejoin(force)
+	-- Tombol ON/OFF di Setting. Bila dimatikan, script TIDAK diantrekan
+	-- untuk dijalankan ulang setelah teleport.
+	if not cfg.rejoinOnTeleport then
+		return false
+	end
+
+	if persist.url == "" then
+		return false
+	end
+
+	local placeId = tostring(game.PlaceId)
+	genv.__forgeQueued = genv.__forgeQueued or {}
+	if genv.__forgeQueued[placeId] and not force then
+		return false
+	end
+
+	local fn = genv.queue_on_teleport or _G.queue_on_teleport
+		or genv.queueonteleport or _G.queueonteleport
+	if type(fn) ~= "function" then
+		return false
+	end
+
+	local payload = string.format(
+		"pcall(function() loadstring(game:HttpGet(%q))() end)", persist.url)
+
+	local ok = pcall(fn, payload)
+	if ok then
+		genv.__forgeQueued[placeId] = os.clock()
+	end
+	return ok
+end
+
+-- Catatan boot lintas place: ditulis setiap kali script dimuat, apa pun
+-- modenya. Berguna untuk membuktikan apakah queue_on_teleport benar-benar
+-- menjalankan script di place baru, dan untuk melihat place mana yang
+-- dikunjungi.
+function persist.logBoot()
+	if not persist.available() then return end
+	local w = genv.writefile or _G.writefile
+	local r = genv.readfile or _G.readfile
+	local f = genv.isfile or _G.isfile
+
+	local body = ""
+	if type(f) == "function" then
+		local ok, exists = pcall(f, "forge_boot.log")
+		if ok and exists then
+			local okr, prev = pcall(r, "forge_boot.log")
+			if okr and type(prev) == "string" then body = prev end
+		end
+	end
+
+	-- Simpan maksimal 40 baris terakhir agar file tidak membengkak.
+	local lines = {}
+	for line in string.gmatch(body, "[^\n]+") do lines[#lines + 1] = line end
+	while #lines >= 40 do table.remove(lines, 1) end
+
+	lines[#lines + 1] = string.format("%s  boot  place=%s  mode=%s",
+		os.date("%Y-%m-%d %H:%M:%S"), tostring(game.PlaceId),
+		tostring((persist.read() or {}).mode))
+
+	pcall(w, "forge_boot.log", table.concat(lines, "\n"))
+end
+
+-- Tulis satu baris ke forge_debug.log.
+--
+-- Kenapa perlu: print() dari Madium tidak masuk ke file log Roblox,
+-- sehingga kejadian di dalam game sulit diperiksa. File ini bisa dibaca
+-- langsung dari folder Workspace executor.
+function persist.debug(msg)
+	if not persist.available() then return end
+	local w = genv.writefile or _G.writefile
+	local r = genv.readfile or _G.readfile
+	local f = genv.isfile or _G.isfile
+
+	local body = ""
+	if type(f) == "function" then
+		local ok, exists = pcall(f, "forge_debug.log")
+		if ok and exists then
+			local okr, prev = pcall(r, "forge_debug.log")
+			if okr and type(prev) == "string" then body = prev end
+		end
+	end
+
+	local lines = {}
+	for line in string.gmatch(body, "[^\n]+") do lines[#lines + 1] = line end
+	while #lines >= 120 do table.remove(lines, 1) end
+
+	lines[#lines + 1] = string.format("%s  %s", os.date("%H:%M:%S"), tostring(msg))
+	pcall(w, "forge_debug.log", table.concat(lines, "\n"))
+end
+

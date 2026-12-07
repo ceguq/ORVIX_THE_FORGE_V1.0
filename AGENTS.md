@@ -24,15 +24,34 @@ fakta game yang sudah terverifikasi, dan daftar bug yang pernah terjadi.
 
 ## Status pemecahan
 
-Lihat bagian 3 di `docs/SERAH_TERIMA.md`. Tahap 1 selesai: seluruh skrip asli
-sudah masuk sebagai satu modul `core/90_all.lua` dan `.\build.ps1 -Verify`
-terhadap sumber asli mencetak **IDENTIK** (7127 baris, 1 modul). Pemecahan
-bertahap per bagian belum dimulai.
+Lihat bagian 3 di `docs/SERAH_TERIMA.md`. Tahap 1 dan Tahap 2 selesai: skrip
+asli sudah dipecah menjadi **29 modul** (`core/`, `ui/`) dan hasil build tetap
+**byte-identik** dengan sumber asli (SHA256 `29B99F01...`, 7127 baris).
+
+## Peta modul
+
+Urutan include di `main.lua` = urutan eksekusi dan **tidak boleh diubah**:
+
+1. `core/00_boot.lua` services + penjaga re-entry
+2. `core/10_conns.lua` conns/palet/helper
+3. `core/20_config.lua` cfg/persist/logForge
+4. `core/30_actions.lua` ACTIONS
+5-13. `ui/40_logo` s/d `ui/96_page_fill` (UI)
+14-28. `core/51_arena_core` s/d `core/65_asura_farm` (mesin arena/raid/tiket/Asura)
+29. `core/99_start.lua` wiring akhir
+
+Detail baris/byte tiap modul ada di `docs/SERAH_TERIMA.md` bagian 3.
+
+## Alat bantu
+
+- `.\build.ps1` / `-Verify [-Against <file>]` / `-Backup`
+- `node tools/checklocals.js [file.lua]` cek LOCALS pada hasil build
+- `.\tools\split.ps1 -Name <path> -Count <baris>` pecah satu blok + rollback
 
 ## Sumber kebenaran
 
 Skrip yang benar-benar berjalan di game:
 `E:\Project_Script\SCRIPT_V4.2\the_forge_v1.lua` (7127 baris, SHA256
-`29B99F01...`). Salinan byte-identik ada di `core/90_all.lua`. Jangan
-menganggap pemecahan modular selesai sampai tiap langkah pemecahan tetap
-IDENTIK dengan file tersebut.
+`29B99F01...`). Hasil build di folder ini **byte-identik** dengannya. Setiap
+perubahan pada `core/` atau `ui/` wajib diakhiri `-Verify -Against` file itu
+dan tetap harus IDENTIK sampai tahap pemecahan dinyatakan selesai.

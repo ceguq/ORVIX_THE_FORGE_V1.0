@@ -1,0 +1,379 @@
+-- ===== ISI HALAMAN =====
+-- Seluruh pembangunan isi halaman dibungkus do..end. Tujuannya agar
+-- variabel lokal sementara (setFps, bPerf, setGame, dst) dilepas setelah
+-- halaman selesai dibangun, sehingga jumlah lokal aktif di chunk utama
+-- tidak melewati batas 200 milik Luau. Callback tetap berfungsi karena
+-- menangkap nilai yang diperlukan sebagai upvalue.
+do
+local pProfil  = newPage("Profil")
+local pGeneral = newPage("General")
+local pCombat  = newPage("Combat")
+local pSell    = newPage("Sell")
+local pSetting = newPage("Setting")
+
+local execName = "Unknown"
+pcall(function()
+	if identifyexecutor then
+		local n, v = identifyexecutor()
+		execName = tostring(n) .. (v and (" " .. tostring(v)) or "")
+	end
+end)
+
+local Stats = game:GetService("Stats")
+local function getPing()
+	local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+	if ok and v then return math.floor(v + 0.5) end
+	return nil
+end
+
+-- Profil: profil, performa, akun, server, script (isi General lama)
+profileHeader(pProfil)
+
+local bPerf = cardBox(pProfil, "Performa")
+local setFps  = infoRow(bPerf, "FPS", "-")
+local setPing = infoRow(bPerf, "Ping", "-")
+local setMem  = infoRow(bPerf, "Memori", "-")
+local setIn   = infoRow(bPerf, "Data masuk", "-")
+local setOut  = infoRow(bPerf, "Data keluar", "-")
+
+local bAkun = cardBox(pProfil, "Akun")
+infoRow(bAkun, "User ID", LocalPlayer.UserId)
+infoRow(bAkun, "Umur akun", LocalPlayer.AccountAge .. " hari")
+infoRow(bAkun, "Membership", LocalPlayer.MembershipType.Name)
+infoRow(bAkun, "Executor", execName)
+
+local bServer = cardBox(pProfil, "Server")
+local setGame = infoRow(bServer, "Game", "Memuat...")
+infoRow(bServer, "Place ID", game.PlaceId)
+infoRow(bServer, "Job ID", (game.JobId ~= "" and game.JobId) or "-")
+local setPlayers = infoRow(bServer, "Pemain", "-")
+
+task.spawn(function()
+	local ok, info = pcall(function()
+		return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
+	end)
+	if gui.Parent then
+		setGame((ok and info and info.Name) or "-")
+	end
+end)
+
+local bScript = cardBox(pProfil, "Script")
+infoRow(bScript, "Script", "Auto The Forge")
+infoRow(bScript, "Versi", "v1.0")
+local setUptime = infoRow(bScript, "Uptime", "00:00:00")
+
+-- General: setting gerak melayang + deteksi
+local bMove = cardBox(pGeneral, "Pergerakan")
+sliderRow(bMove, "Height", 0, 40, 1, cfg.glideHeight, " studs")
+sliderRow(bMove, "Speed", 5, 120, 5, cfg.glideSpeed, " studs/s")
+sliderRow(bMove, "Scan Area", 50, 500, 10, cfg.scanRadius, " studs")
+
+local bDodge = cardBox(pGeneral, "Dodge")
+toggleRow(bDodge, "Dodge saat HP habis", "General", cfg.dodge)
+sliderRow(bDodge, "Dodge di HP", 5, 90, 5, cfg.dodgeHp, " %")
+sliderRow(bDodge, "Dodge jarak", 10, 150, 10, cfg.dodgeDist, " studs")
+
+local bFall = cardBox(pGeneral, "Anti Fall")
+toggleRow(bFall, "Anti Fall", "General", cfg.antiFall)
+sliderRow(bFall, "Batas jatuh", 50, 500, 25, cfg.fallLimit, " Y")
+sliderRow(bFall, "Angkat ke", 0, 300, 10, cfg.fallLift, " Y")
+
+-- Combat: on/off Asura + tier + statusnya
+local bAsura = cardBox(pCombat, "Asura")
+asuraToggleRef = toggleRow(bAsura, "Asura's", "Combat")
+selectRow(bAsura, "Difficulty", TIERS, cfg.tier)
+
+-- Raid: UI saja. Logika belum dipasang (tombol tidak memanggil mesin).
+local bRaid = cardBox(pCombat, "Raid")
+-- Mode dipilih lebih dulu: menentukan apakah script menyentuh portal
+-- (Auto Raid) atau hanya bertarung (Raid Biasa).
+selectRow(bRaid, "Mode", {"Raid Biasa", "Auto Raid"},
+	cfg.autoRaid and 2 or 1)
+raidToggleRef = toggleRow(bRaid, "Raid", "Combat", cfg.raid)
+selectRow(bRaid, "Raid Tier", RAID_TIERS, cfg.raidTier)
+toggleRow(bRaid, "Auto Retry", "Combat", cfg.raidRetry)
+-- Jeda sebelum entry ulang (detik). Dipakai setelah mati maupun setelah
+-- menang wave terakhir.
+sliderRow(bRaid, "Jeda Retry", 0, 30, 1, cfg.retryDelay, " dtk")
+-- Hanya berlaku untuk Auto Raid.
+sliderRow(bRaid, "Target Tiket", 1, 7, 1, cfg.targetTiket, " tiket")
+
+-- Status dipakai bersama oleh Asura dan Raid agar tidak makan ruang.
+local bStat = cardBox(pCombat, "Status")
+setModeText = infoRow(bStat, "Mode", "-")
+setTiketText = infoRow(bStat, "Tiket", "-")
+setStateText = infoRow(bStat, "State", "-")
+setKillText = infoRow(bStat, "Boss defeated", "0")
+setStatusText = infoRow(bStat, "Status", "-")
+setLogText = infoRow(bStat, "Log", "-")
+
+local bRun = cardBox(pCombat, "Kontrol")
+buttonRow(bRun, "STOP DARURAT", function() arenaStop() end, true)
+
+-- ------------------------------------------------------------
+-- HALAMAN SELL
+-- ------------------------------------------------------------
+-- Mesin penjualan belum dipasang. Halaman ini hanya menyediakan kontrol
+-- dan mencatat pilihan pengguna ke cfg, supaya logika bisa disambungkan
+-- belakangan tanpa mengubah tata letak.
+local bSell = cardBox(pSell, "Sell")
+toggleRow(bSell, "Sell", "Sell", cfg.sellEnabled)
+
+-- Membaca nama item dari Stash. Hanya NAMA, tidak ada penjualan.
+local function loadRuneNames()
+	local out = {}
+	local stash = raid and raid.findStash and raid.findStash()
+	if not stash then return out end
+	for _, obj in ipairs(stash:GetDescendants()) do
+		if obj:IsA("TextLabel") and obj.Name == "ItemName" then
+			local nm = (obj.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if nm ~= "" then
+				local low = string.lower(nm)
+				-- Hanya nama yang benar-benar batu rune.
+				if low:find("rune", 1, true) or low:find("batu", 1, true) then
+					local dup = false
+					for _, v in ipairs(out) do
+						if v == nm then dup = true break end
+					end
+					if not dup then out[#out + 1] = nm end
+				end
+			end
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+-- Deklarasi maju SEKALI. Closure dropdown di bawah menulis ke variabel
+-- ini; baris info-nya dibuat setelah dropdown agar urutannya rapi
+-- (kategori -> batu rune -> data). Versi lama mendeklarasikan ulang
+-- dengan `local` kedua sehingga closure menulis ke fungsi kosong.
+local setSellInfo = function() end
+
+local sellCatRow = dropdownRow(bSell, "Kategori Item")
+sellCatRow.SetOptions(SELL_CATEGORIES)
+sellCatRow.Set(SELL_CATEGORIES[cfg.sellCategory] or SELL_CATEGORIES[1])
+
+-- Baris pilihan batu rune, hanya tampil saat kategori "Batu Rune".
+-- Daftar dibaca ULANG setiap dropdown dibuka, jadi tidak basi ketika
+-- pemain baru memperoleh rune. Tombol MUAT tetap ada untuk memaksa
+-- baca tanpa membuka dropdown.
+local sellRuneRow = dropdownRow(bSell, "Batu Rune", function()
+	local list = loadRuneNames()
+	cfg.sellRunes = list
+	if #list == 0 then
+		setSellInfo("tidak ada rune (buka Stash)")
+	else
+		setSellInfo(string.format("%d rune", #list))
+	end
+	return list
+end)
+sellRuneRow.SetOptions(cfg.sellRunes)
+sellRuneRow.Set(cfg.sellRune)
+
+setSellInfo = infoRow(bSell, "Data rune", "belum dimuat")
+
+local function applySellCategoryImpl(name)
+	-- Kategori saat ini hanya satu, tetapi struktur ini menyiapkan
+	-- penambahan kategori berikutnya.
+	sellRuneRow._row.Visible = (name == "Batu Rune")
+end
+applySellCategory = applySellCategoryImpl
+applySellCategory(SELL_CATEGORIES[cfg.sellCategory] or SELL_CATEGORIES[1])
+
+buttonRow(bSell, "MUAT DAFTAR RUNE", function()
+	local list = loadRuneNames()
+	cfg.sellRunes = list
+	sellRuneRow.SetOptions(list)
+	if #list == 0 then
+		setSellInfo("tidak ada rune (buka Stash)")
+		logForge("Sell: tidak ada rune ditemukan di Stash")
+	else
+		setSellInfo(string.format("%d rune", #list))
+		logForge(string.format("Sell: %d rune dimuat", #list))
+	end
+end)
+
+buttonRow(bSell, "JUAL YANG DIPILIH", function()
+	if not cfg.sellEnabled then
+		logForge("Sell: aktifkan toggle Sell dulu")
+		return
+	end
+	if cfg.sellRune == "" then
+		logForge("Sell: belum ada batu rune yang dipilih")
+		return
+	end
+	logForge("Sell: UI siap, mesin penjualan belum dipasang ("
+		.. cfg.sellRune .. ")")
+end)
+
+infoRow(pSetting, "Tombol tampil/sembunyi", "RightShift")
+
+-- Rejoin & state: status + tombol uji.
+local bRejoin = cardBox(pSetting, "Rejoin")
+toggleRow(bRejoin, "Auto Load saat Teleport", "Setting", cfg.rejoinOnTeleport)
+local setRejoinUrl = infoRow(bRejoin, "URL script", "(belum diisi)")
+local setRejoinMode = infoRow(bRejoin, "Mode tersimpan", "-")
+infoRow(bRejoin, "State file", "forge_state.json")
+
+buttonRow(bRejoin, "CEK STATE", function()
+	local st = persist.read()
+	if not st then
+		setRejoinMode("(kosong)")
+		logForge("State: belum ada file")
+		return
+	end
+	setRejoinMode(tostring(st.mode or "-"))
+	logForge(string.format("State: mode=%s tier=%s place=%s",
+		tostring(st.mode), tostring(st.tier), tostring(st.place)))
+end)
+
+buttonRow(bRejoin, "HAPUS STATE", function()
+	persist.clear()
+	setRejoinMode("(kosong)")
+	logForge("State dihapus")
+end)
+
+buttonRow(bRejoin, "UJI QUEUE", function()
+	if persist.url == "" then
+		logForge("Rejoin: URL belum diisi di baris SCRIPT_URL")
+	else
+		persist.queueRejoin()
+	end
+end)
+
+-- Baca catatan boot lintas place. Ini pembeda utama:
+--   * baris baru muncul setelah pindah place -> script benar-benar dijalankan
+--     ulang, jadi masalahnya di auto-resume/state.
+--   * baris tidak bertambah -> queue_on_teleport tidak menjalankan apa pun.
+buttonRow(bRejoin, "CEK BOOT LOG", function()
+	if not persist.available() then
+		logForge("Boot log: file API tidak tersedia")
+		return
+	end
+	local r = genv.readfile or _G.readfile
+	local ok, data = pcall(r, "forge_boot.log")
+	if not ok or type(data) ~= "string" or data == "" then
+		logForge("Boot log: belum ada catatan")
+		return
+	end
+
+	local lines = {}
+	for line in string.gmatch(data, "[^\n]+") do lines[#lines + 1] = line end
+	logForge("Boot log: " .. #lines .. " entri")
+	for i = math.max(1, #lines - 4), #lines do
+		logForge("  " .. lines[i])
+	end
+end)
+
+-- Tampilkan status URL saat ini (diisi lewat kode, bukan UI).
+if persist.url ~= "" then
+	setRejoinUrl(persist.url)
+else
+	setRejoinUrl("(isi SCRIPT_URL di kode)")
+end
+
+-- ===== LOGIKA UTAMA =====
+setPage = function(name)
+	for n, p in pairs(pages) do p.Visible = (n == name) end
+	for n, item in pairs(nav) do item.SetActive(n == name) end
+	titleLabel.Text = name
+	-- Modal pemilih menempel pada layar, bukan pada halaman. Tutup agar
+	-- tidak tertinggal saat pindah halaman.
+	if closeAllDropdowns then closeAllDropdowns() end
+end
+for _, name in ipairs(navOrder) do
+	track(nav[name].Button.MouseButton1Click:Connect(function() setPage(name) end))
+end
+
+local collapsed = false
+local function setCollapsed(v)
+	collapsed = v
+	local w = v and RAIL_W or SIDE_W
+	tween(sidebar, {Size = UDim2.new(0, w, 1, 0)}, 0.18)
+	tween(content, {Position = UDim2.new(0, w, 0, 0), Size = UDim2.new(1, -w, 1, 0)}, 0.18)
+	wordmark.Visible = not v
+	subtitle.Visible = not v
+	for _, fn in ipairs(railCallbacks) do fn(v) end
+	collapseBtn.Text = v and ">>" or "<<"
+	collapseBtn.TextXAlignment = v and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left
+	collapsePad.PaddingLeft = UDim.new(0, v and 0 or 12)
+end
+track(collapseBtn.MouseButton1Click:Connect(function() setCollapsed(not collapsed) end))
+
+-- Uptime, FPS, ping, memori, jaringan, jumlah pemain
+do
+	local t0, frames, acc = os.clock(), 0, 0
+	track(RunService.Heartbeat:Connect(function(dt)
+		frames = frames + 1
+		acc = acc + dt
+		if acc >= 0.5 then
+			setFps(math.floor(frames / acc + 0.5) .. " FPS")
+			local ping = getPing()
+			setPing(ping and (ping .. " ms") or "-")
+
+			local okM, mem = pcall(function() return Stats:GetTotalMemoryUsageMb() end)
+			setMem(okM and string.format("%d MB", mem) or "-")
+			local okI, kin = pcall(function() return Stats.DataReceiveKbps end)
+			setIn(okI and kin and string.format("%.1f KB/s", kin) or "-")
+			local okO, kout = pcall(function() return Stats.DataSendKbps end)
+			setOut(okO and kout and string.format("%.1f KB/s", kout) or "-")
+
+			local s = math.floor(os.clock() - t0)
+			setUptime(string.format("%02d:%02d:%02d", math.floor(s / 3600), math.floor(s / 60) % 60, s % 60))
+			setPlayers(#Players:GetPlayers() .. " / " .. Players.MaxPlayers)
+			frames, acc = 0, 0
+		end
+	end))
+end
+
+-- RightShift
+track(UIS.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		setOpen(not win.Visible)
+	end
+end))
+
+-- STOP DARURAT lewat keyboard: END.
+--
+-- Ini penting karena saat engine menyerang, klik mouse bisa terpakai
+-- sehingga tombol STOP di layar sulit dijangkau. Tombol END selalu bisa
+-- dipakai, tanpa menyentuh mouse sama sekali.
+track(UIS.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	if input.KeyCode == Enum.KeyCode.End then
+		if arenaStop then pcall(arenaStop) end
+		setStatus("STOP darurat (END)")
+		logForge("STOP darurat via tombol END")
+	end
+end))
+
+-- Unload
+local alive = true
+local function unload()
+	if not alive then return end
+	alive = false
+
+	-- Matikan KEDUA mesin. Sebelumnya hanya arenaStop yang dipanggil,
+	-- sehingga loop raid tetap hidup setelah script dimuat ulang.
+	-- Akibatnya setiap eksekusi baru menambah satu mesin lagi dan game
+	-- menjadi lag parah (penyebab "lokal aman, loadstring lag").
+	if raidStop then pcall(raidStop) end
+	if arenaStop then pcall(arenaStop) end
+
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	-- table.clear hanya ada di Luau; jaga kompatibilitas.
+	if table.clear then
+		table.clear(conns)
+	else
+		for i = #conns, 1, -1 do conns[i] = nil end
+	end
+	pcall(function() gui:Destroy() end)
+	if genv.__OrvixUnload == unload then genv.__OrvixUnload = nil end
+end
+genv.__OrvixUnload = unload
+
+buttonRow(pSetting, "Unload UI", unload, true)
+end -- tutup do: isi halaman + monitor
+
