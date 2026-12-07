@@ -6281,6 +6281,10 @@ function raidStart()
 	--   * DI LAIN   -> nilai tidak diketahui (nil), jangan pakai angka lama.
 	-- Dengan begitu nilai tiket tidak pernah "nyangkut" di angka lama.
 	raid.tiket = nil
+	-- `nil` = belum pernah mencoba. JANGAN 0: os.clock() di executor
+	-- mulai dari 0, jadi 0 berarti "baru dibuka pada detik 0" dan
+	-- throttle 20 detik akan memblokir percobaan pertama.
+	raid.lastGateOpenAt = nil
 	if cfg.autoRaid then
 		-- Pasang feed server dulu. Kalau ReplicaWrite berhasil ditangkap,
 		-- tiket terbaca tanpa membuka Stash dan berlaku di semua place.
@@ -6342,10 +6346,10 @@ function raidStart()
 					end
 					if source == "pulau" and not warned then
 						warned = true
-						logForge("Tiket: TIDAK TERBACA. Buka menu inventory (Stash), "
-							.. "lalu pilih tab yang memuat Raid Ticket. "
-							.. "Script akan membaca ulang otomatis.")
-						setStatus("Buka menu inventory (Stash) untuk membaca tiket")
+						logForge("Tiket: TIDAK TERBACA. Tas dibuka otomatis "
+							.. "lewat gerbang Auto Raid (maks. sekali per 20 dtk). "
+							.. "Bila masih gagal, buka menu inventory (Stash) manual.")
+						setStatus("Menunggu tiket terbaca (tas dibuka otomatis)")
 					elseif source ~= "pulau" and not warned then
 						-- Di checkpoint/portal/arena Asura: Stash memang TIDAK
 						-- tersedia, jadi nil adalah kondisi normal. Jangan
@@ -6412,6 +6416,35 @@ function raidStart()
 				-- Bila belum terbaca, gerbang cukup menunggu: nilainya akan
 				-- datang dari loop pembaca lewat raid.tiket.
 				local tiket, sumber = raid.refreshTicket()
+
+				-- TITIK BUKA TAS #1: gerbang Auto Raid.
+				--
+				-- Ini satu-satunya tempat di loop ini yang boleh membuka
+				-- tas, dan hanya bila benar-benar perlu:
+				--   * nilainya belum diketahui,
+				--   * sedang di pulau (Stash tidak ada di arena),
+				--   * tidak ada pemanggil lain yang sedang membuka
+				--     (raid.stashBusy - T adalah toggle),
+				--   * sudah lewat 20 detik sejak percobaan terakhir.
+				--
+				-- Tanpa ini tidak ada satu pun jalur yang menekan T, karena
+				-- refreshTicket sengaja dibuat bebas-yield dan tidak
+				-- membuka apa pun. Akibatnya Auto Raid berhenti selamanya
+				-- di "menunggu tiket terbaca".
+				if tiket == nil
+					and raid.onIsland()
+					and not raid.stashBusy
+					and (raid.lastGateOpenAt == nil
+						or os.clock() - raid.lastGateOpenAt >= 20) then
+					raid.lastGateOpenAt = os.clock()
+					local v = raid.openStashForTicket()
+					-- `~= nil`: 0 adalah hasil SAH (tiket habis).
+					if v ~= nil then
+						tiket = v
+						sumber = "pulau"
+					end
+				end
+
 				if tiket == nil then tiket = raid.tiket end
 
 				raid.tiket = tiket
@@ -6477,7 +6510,7 @@ function raidStart()
 					else
 						if lastLog ~= "tunggu" then
 							lastLog = "tunggu"
-							logForge("Auto Raid: menunggu tiket terbaca (buka Stash)")
+							logForge("Auto Raid: menunggu tiket terbaca (tas dibuka otomatis tiap 20 dtk)")
 						end
 						setStatus("Auto Raid: menunggu tiket terbaca")
 					end
@@ -6860,12 +6893,31 @@ function raid.waitTicketGain(before, timeout)
 	local t0 = os.clock()
 	local last = before
 
+	-- TITIK BUKA TAS #2: sesudah Asura dikalahkan.
+	--
+	-- Hadiah Asura masuk sebagai delta ReplicaWrite, dan delta itu TIDAK
+	-- dipakai sebagai nilai total. Supaya angkanya benar, Stash harus
+	-- dibaca sekali di sini. Fungsi ini dipanggil dari fullCycle
+	-- (task.spawn), jadi boleh yield.
+	--
+	-- Dibatasi `opened` supaya maksimal satu kali per pemanggilan: bila
+	-- tas gagal terbuka, jangan menekan T berulang (T = toggle).
+	local opened = false
+
 	while raid.running and os.clock() - t0 < limit do
 		-- refreshTicket memakai ReplicaWrite bila tersedia, lalu Stash,
 		-- lalu riwayat. Versi sebelumnya hanya mau membaca Stash saat
 		-- berada di pulau, sehingga hadiah yang datang lewat ReplicaWrite
 		-- (atau saat karakter masih di arena) tidak pernah terlihat.
 		local n = raid.refreshTicket()
+
+		if n == nil and not opened and raid.onIsland()
+			and not raid.stashBusy then
+			opened = true
+			local v = raid.openStashForTicket()
+			if v ~= nil then n = v end
+		end
+
 		if n then
 			last = n
 			if not before or n > before then

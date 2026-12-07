@@ -24,9 +24,24 @@ fakta game yang sudah terverifikasi, dan daftar bug yang pernah terjadi.
 
 ## Status pemecahan
 
-Lihat bagian 3 di `docs/SERAH_TERIMA.md`. Tahap 1 dan Tahap 2 selesai: skrip
-asli sudah dipecah menjadi **29 modul** (`core/`, `ui/`) dan hasil build tetap
-**byte-identik** dengan sumber asli (SHA256 `29B99F01...`, 7127 baris).
+Lihat bagian 3 dan 3b di `docs/SERAH_TERIMA.md`. Tahap 1 dan Tahap 2 selesai:
+skrip asli dipecah menjadi **29 modul** (`core/`, `ui/`) dan pada saat
+pemecahan hasil build terbukti **byte-identik** dengan sumber asli
+(SHA256 `29B99F01...`, 7127 baris).
+
+Setelah itu ada **satu perbaikan bug yang disengaja** (Auto Raid berhenti di
+"menunggu tiket terbaca"): tas kini dibuka di dua titik terkontrol. Karena
+itu `-Verify -Against` sekarang melaporkan BERBEDA, dan itu diharapkan.
+Verifikasi setelah perubahan logika:
+
+```
+node tools/checklocals.js the_forge_v1.lua   # SYNTAX + LOCALS (peak 192/200)
+node boot.js the_forge_v1.lua <test>.lua      # uji mock
+git diff --no-index SCRIPT_V4.2\the_forge_v1.lua the_forge_v1.lua  # periksa hunk
+```
+
+Selama masih tahap pemecahan murni (tanpa ubah logika), `-Verify -Against`
+**wajib** IDENTIK.
 
 ## Peta modul
 
@@ -52,6 +67,7 @@ Detail baris/byte tiap modul ada di `docs/SERAH_TERIMA.md` bagian 3.
 
 Skrip yang benar-benar berjalan di game:
 `E:\Project_Script\SCRIPT_V4.2\the_forge_v1.lua` (7127 baris, SHA256
-`29B99F01...`). Hasil build di folder ini **byte-identik** dengannya. Setiap
-perubahan pada `core/` atau `ui/` wajib diakhiri `-Verify -Against` file itu
-dan tetap harus IDENTIK sampai tahap pemecahan dinyatakan selesai.
+`29B99F01...`). Build di folder ini identik dengannya **sampai Tahap 2**;
+sesudahnya berbeda hanya pada hunk perbaikan yang didokumentasikan di
+`docs/SERAH_TERIMA.md` bagian 3b. Setiap perubahan baru wajib memeriksa diff
+terhadap file itu agar penyimpangan tidak bertambah tanpa sengaja.

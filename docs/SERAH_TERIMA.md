@@ -49,8 +49,10 @@ Kalau tidak identik, jangan push.
 ## 3. Kondisi saat ini (PENTING)
 
 **TAHAP 1 + TAHAP 2 SELESAI (2026-12-07).** Skrip asli sudah dipecah menjadi
-**29 modul** di `core/` dan `ui/`, dan hasil build tetap **byte-identik**
-dengan sumber asli.
+**29 modul** di `core/` dan `ui/`. Saat pemecahan, hasil build terbukti
+**byte-identik** dengan sumber asli. Setelah itu ada **satu perbaikan bug yang
+disengaja** (lihat bagian 3b), jadi build sekarang berbeda dari sumber hanya
+pada hunk perbaikan itu.
 
 Bukti:
 - Ukuran asli terukur: **7127 newline / 7128 elemen split-LF / 248.033 byte**
@@ -79,21 +81,25 @@ Diperiksa ulang tanpa memakai klaim pekerja:
 
 | Cek | Hasil |
 |---|---|
-| SHA256 build vs sumber vs modul | sama, `29B99F01...793D` |
+| SHA256 build vs sumber vs modul | saat Tahap 2 selesai: sama, `29B99F01...793D` |
 | Build ulang dari 29 modul | hash tetap sama (bisa direproduksi) |
-| `build.ps1 -Verify -Against` | IDENTIK, 7127 baris, 29 modul |
+| `build.ps1 -Verify -Against` | saat Tahap 2 selesai: IDENTIK, 7127 baris, 29 modul |
 | `check2.js` | SYNTAX OK |
-| `tools/checklocals.js` | LOCALS OK, **114 local aktif** (batas 200) |
+| `tools/checklocals.js` | LOCALS OK, **192 local aktif** (batas 200) |
 | Push ke GitHub | `main` = `cdbbdae`, SHA256 raw = `29B99F01...793D` |
 
-Fakta lokal: 901 deklarasi `local` di seluruh file, tetapi hanya **114 yang
-hidup bersamaan** di chunk utama. Sisanya register fungsi masing-masing.
-Ini sebabnya memecah file 29 bagian **tidak** menurunkan angka 114: hasil
+Catatan koreksi: laporan reviewer sebelumnya menulis "114 local aktif". Itu
+salah hitung karena `LocalFunctionStatement` (88 buah) tidak dihitung. Peak
+sebenarnya **192**, baik untuk file asli maupun build. Sudah diperbaiki di
+`tools/checklocals.js`.
+
+Fakta lokal: jumlah deklarasi `local` jauh lebih besar daripada yang hidup
+bersamaan. Yang menentukan batas Luau adalah **peak register di chunk utama**
+(192). Memecah file 29 bagian **tidak** menurunkan angka itu, karena hasil
 build tetap satu chunk. Yang menurunkan hanya `do..end` di `ui/96_page_fill`.
 
-`tools/checklocals.js` menghitung local AKTIF (peak), bukan deklarasi.
-Kalau angka ini mendekati 200 setelah penambahan fitur, itu peringatan
-nyata. Cek exit code: 0 OK, 1 sintaks gagal, 2 lewat batas.
+Kalau angka ini mendekati 200 setelah penambahan fitur, itu peringatan nyata.
+Cek exit code: 0 OK, 1 sintaks gagal, 2 lewat batas.
 
 ### Peta modul (urutan include = urutan eksekusi)
 
@@ -139,6 +145,68 @@ core/99_start.lua      6991-7127   wiring akhir + start
 
 **Jangan mengubah logika saat memecah.** Dua perubahan sekaligus membuat
 penyebab bug tidak bisa dilacak.
+
+---
+
+## 3b. Penyimpangan yang DISENGAJA (2026-12-07, setelah Tahap 2)
+
+Mulai titik ini hasil build **TIDAK lagi** byte-identik dengan
+`SCRIPT_V4.2\the_forge_v1.lua`. Verifikasi berubah:
+
+```
+node tools/checklocals.js the_forge_v1.lua   # SYNTAX + LOCALS (peak 192/200)
+node boot.js the_forge_v1.lua <test>.lua      # uji mock
+git diff --no-index SCRIPT_V4.2\... the_forge_v1.lua   # periksa hunk
+```
+
+### Bug yang diperbaiki: Auto Raid berhenti di "menunggu tiket terbaca"
+
+Gejala (forge_debug.log 20:56:07): `Diag Stash (Stash tersembunyi)` lalu
+`Auto Raid: menunggu tiket terbaca (buka Stash)` berulang tanpa akhir.
+
+Sebab: di working tree `SCRIPT_V4.2` (belum di-commit) pemanggil
+`raid.openStashForTicket()` dihapus dari loop pembaca tiket, sementara komentar
+mengklaim tas dibuka di dua titik lain. Faktanya **tidak ada** titik yang
+membukanya:
+
+- gerbang Auto Raid hanya `if tiket == nil then tiket = raid.tiket end`
+- `raid.waitTicketGain` hanya memanggil `raid.refreshTicket()`
+- `refreshTicket` di pulau mengembalikan `nil` bila Stash tidak terlihat
+
+Karena tidak ada yang menekan T, `raid.tiket` tetap `nil` selamanya.
+Dibuktikan dengan tes: file asli menghasilkan **0 tekanan T** pada
+`test207.lua`, build sekarang 2 tekanan dalam 37 dtk virtual.
+
+### Perbaikan (Opsi C: dua titik buka)
+
+1. **Gerbang Auto Raid** (`core/64_raid_step.lua`): bila tiket `nil`, di pulau,
+   `not raid.stashBusy`, dan belum mencoba dalam 20 dtk → `openStashForTicket()`.
+2. **Sesudah Asura mati** (`core/65_asura_farm.lua` `waitTicketGain`): sekali
+   per pemanggilan bila hasil pertama `nil` dan di pulau.
+3. Teks log diperbaiki agar tidak lagi menyuruh pemain membuka tas manual.
+
+### Jebakan yang wajib diingat
+
+`os.clock()` di banyak executor (dan di mock) mulai dari **0**. Menandai
+"belum pernah" dengan `0` membuat throttle 20 dtk memblokir percobaan
+pertama. Penandanya harus `nil`:
+
+```lua
+raid.lastGateOpenAt = nil
+...
+and (raid.lastGateOpenAt == nil or os.clock() - raid.lastGateOpenAt >= 20)
+```
+
+Tes regresi baru: `test205.lua` (gerbang membuka tas sendiri) dan
+`test207.lua` (throttle: maksimal ~2 tekanan T per 37 dtk, bukan tiap 3 dtk).
+
+### Catatan alat
+
+`tools/checklocals.js` sempat salah hitung: AST Luau memakai tipe
+`LocalFunctionStatement`, dan skrip hanya menghitung `LocalStatement`,
+sehingga 88 `local function` diabaikan dan dilaporkan "114 local aktif"
+padahal peak sebenarnya **192**. Sudah diperbaiki; sekarang melaporkan 192
+untuk file asli maupun build.
 
 ---
 

@@ -62,6 +62,16 @@ function peakOfBlock(blockNode, base) {
         if (active > peak) peak = active;
         break;
       }
+      case "LocalFunctionStatement": {
+        // `local function f()` juga menempati SATU register di chunk.
+        //
+        // Tanpa cabang ini, file berisi 88 `local function` dihitung
+        // sebagai 0 dan pengecek selalu melaporkan angka jauh di bawah
+        // kenyataan (pernah melaporkan 114 padahal peak 192).
+        active += 1;
+        if (active > peak) peak = active;
+        break;
+      }
       case "DoStatement": {
         const p = peakOfBlock(st.body, active);
         if (p > peak) peak = p;

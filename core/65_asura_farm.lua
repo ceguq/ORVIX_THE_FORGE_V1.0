@@ -112,12 +112,31 @@ function raid.waitTicketGain(before, timeout)
 	local t0 = os.clock()
 	local last = before
 
+	-- TITIK BUKA TAS #2: sesudah Asura dikalahkan.
+	--
+	-- Hadiah Asura masuk sebagai delta ReplicaWrite, dan delta itu TIDAK
+	-- dipakai sebagai nilai total. Supaya angkanya benar, Stash harus
+	-- dibaca sekali di sini. Fungsi ini dipanggil dari fullCycle
+	-- (task.spawn), jadi boleh yield.
+	--
+	-- Dibatasi `opened` supaya maksimal satu kali per pemanggilan: bila
+	-- tas gagal terbuka, jangan menekan T berulang (T = toggle).
+	local opened = false
+
 	while raid.running and os.clock() - t0 < limit do
 		-- refreshTicket memakai ReplicaWrite bila tersedia, lalu Stash,
 		-- lalu riwayat. Versi sebelumnya hanya mau membaca Stash saat
 		-- berada di pulau, sehingga hadiah yang datang lewat ReplicaWrite
 		-- (atau saat karakter masih di arena) tidak pernah terlihat.
 		local n = raid.refreshTicket()
+
+		if n == nil and not opened and raid.onIsland()
+			and not raid.stashBusy then
+			opened = true
+			local v = raid.openStashForTicket()
+			if v ~= nil then n = v end
+		end
+
 		if n then
 			last = n
 			if not before or n > before then
