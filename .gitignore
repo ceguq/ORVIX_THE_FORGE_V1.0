@@ -1,0 +1,10 @@
+# Hasil build ikut di-commit (dipakai loadstring dari GitHub).
+# Jangan abaikan the_forge_v1.lua.
+
+# Backup lokal tidak perlu di repo.
+backup/*.lua
+
+# Berkas sementara OS/editor.
+Thumbs.db
+desktop.ini
+*.tmp
