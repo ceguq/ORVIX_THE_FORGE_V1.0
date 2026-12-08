@@ -350,6 +350,8 @@ function raidStart()
 				-- tas, dan hanya bila benar-benar perlu:
 				--   * nilainya belum diketahui,
 				--   * sedang di pulau (Stash tidak ada di arena),
+				--   * mesin Asura TIDAK sedang berjalan (kalau berjalan,
+				--     karakter bisa sedang tarung walau onIsland() keliru),
 				--   * tidak ada pemanggil lain yang sedang membuka
 				--     (raid.stashBusy - T adalah toggle),
 				--   * sudah lewat 20 detik sejak percobaan terakhir.
@@ -361,6 +363,7 @@ function raidStart()
 				if tiket == nil
 					and raid.onIsland()
 					and not raid.stashBusy
+					and not RUNNING
 					and (raid.lastGateOpenAt == nil
 						or os.clock() - raid.lastGateOpenAt >= 20) then
 					raid.lastGateOpenAt = os.clock()

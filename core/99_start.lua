@@ -1,6 +1,9 @@
 -- ===== MULAI =====
 setPage("General")
-setOpen(true)
+-- Mulai TERTUTUP: yang tampil saat load hanya ikon. Panel dibuka dengan
+-- mengklik ikon (atau tombol RightShift). Ini mengurangi gangguan saat
+-- script dimuat ulang tiap pindah place.
+setOpen(false)
 
 -- Isi awal baris status agar tidak menampilkan "-" saat panel dibuka.
 setModeText(cfg.autoRaid and "AUTO RAID" or "RAID BIASA")

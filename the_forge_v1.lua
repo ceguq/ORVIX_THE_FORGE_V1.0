@@ -3328,6 +3328,19 @@ local function fullCycle(token)
 		local root = getRoot()
 		local bossHere = root and findBoss(root.Position, cfg.scanRadius)
 		if bossHere then
+			-- Tandai sedang di arena Asura MESKI tidak lewat portal.
+			--
+			-- Bug nyata (screenshot pemain): menu Stash/Mastery terbuka di
+			-- tengah pertempuran Asura. Penyebabnya penanda `asuraEntered`
+			-- hanya di-set pada jalur masuk portal (baris "result == ok" di
+			-- bawah). Bila script rejoined saat karakter SUDAH di arena,
+			-- cabang ini langsung tarung tanpa men-set penanda.
+			--
+			-- Saat bos berganti fase, modelnya dihapus sesaat sehingga
+			-- asuraBossAlive() menjawab false. Akibatnya onIsland() menjawab
+			-- "pulau" padahal karakter masih di arena, lalu gerbang Auto Raid
+			-- menekan T dan membuka tas di tengah tarung.
+			if raid then raid.asuraEntered = true end
 			logForge("Bos sudah terlihat, langsung tarung")
 			local result = fightLoop(token)
 			if result == "kill" then
@@ -6423,6 +6436,8 @@ function raidStart()
 				-- tas, dan hanya bila benar-benar perlu:
 				--   * nilainya belum diketahui,
 				--   * sedang di pulau (Stash tidak ada di arena),
+				--   * mesin Asura TIDAK sedang berjalan (kalau berjalan,
+				--     karakter bisa sedang tarung walau onIsland() keliru),
 				--   * tidak ada pemanggil lain yang sedang membuka
 				--     (raid.stashBusy - T adalah toggle),
 				--   * sudah lewat 20 detik sejak percobaan terakhir.
@@ -6434,6 +6449,7 @@ function raidStart()
 				if tiket == nil
 					and raid.onIsland()
 					and not raid.stashBusy
+					and not RUNNING
 					and (raid.lastGateOpenAt == nil
 						or os.clock() - raid.lastGateOpenAt >= 20) then
 					raid.lastGateOpenAt = os.clock()
@@ -7042,7 +7058,10 @@ arenaStop = raid.stopAsuraLoop
 
 -- ===== MULAI =====
 setPage("General")
-setOpen(true)
+-- Mulai TERTUTUP: yang tampil saat load hanya ikon. Panel dibuka dengan
+-- mengklik ikon (atau tombol RightShift). Ini mengurangi gangguan saat
+-- script dimuat ulang tiap pindah place.
+setOpen(false)
 
 -- Isi awal baris status agar tidak menampilkan "-" saat panel dibuka.
 setModeText(cfg.autoRaid and "AUTO RAID" or "RAID BIASA")

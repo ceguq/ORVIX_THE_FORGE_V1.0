@@ -22,6 +22,19 @@ local function fullCycle(token)
 		local root = getRoot()
 		local bossHere = root and findBoss(root.Position, cfg.scanRadius)
 		if bossHere then
+			-- Tandai sedang di arena Asura MESKI tidak lewat portal.
+			--
+			-- Bug nyata (screenshot pemain): menu Stash/Mastery terbuka di
+			-- tengah pertempuran Asura. Penyebabnya penanda `asuraEntered`
+			-- hanya di-set pada jalur masuk portal (baris "result == ok" di
+			-- bawah). Bila script rejoined saat karakter SUDAH di arena,
+			-- cabang ini langsung tarung tanpa men-set penanda.
+			--
+			-- Saat bos berganti fase, modelnya dihapus sesaat sehingga
+			-- asuraBossAlive() menjawab false. Akibatnya onIsland() menjawab
+			-- "pulau" padahal karakter masih di arena, lalu gerbang Auto Raid
+			-- menekan T dan membuka tas di tengah tarung.
+			if raid then raid.asuraEntered = true end
 			logForge("Bos sudah terlihat, langsung tarung")
 			local result = fightLoop(token)
 			if result == "kill" then
