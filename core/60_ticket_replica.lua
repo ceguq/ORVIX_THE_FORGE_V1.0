@@ -174,8 +174,62 @@ function raid.parseTicketReplica(...)
 	return nil
 end
 
+-- Putus SEMUA listener ReplicaWrite yang pernah dipasang.
+--
+-- Kenapa wajib: script dimuat ulang setiap pindah place (rejoin). Tanpa
+-- pemutusan, setiap sesi baru menambah satu listener sementara listener
+-- lama tetap hidup menempel di remote yang sama.
+--
+-- Bukti nyata dari forge_debug.log 02:36-03:44:
+--   * "Replica: listener terpasang" muncul 3x dalam 2 menit
+--   * "ReplicaWrite mentah: 2, {1=\"Stamina\"}, 453.1814" muncul 6x
+--     dengan nilai IDENTIK -> enam listener menangkap event yang sama
+--   * RAM Roblox naik 1.393 MB -> 2.379 MB lalu hang
+--
+-- Setiap listener juga memegang closure berisi `table.pack(...)`, jadi
+-- tiap event menahan memori sampai koneksinya diputus.
+function raid.unhookTicketFeed()
+	local conns = raid.ticketFeed and raid.ticketFeed.conns
+	if type(conns) ~= "table" then return 0 end
+
+	local n = 0
+	for i = #conns, 1, -1 do
+		local c = conns[i]
+		if c then
+			pcall(function() c:Disconnect() end)
+			n = n + 1
+		end
+		conns[i] = nil
+	end
+	if table.clear then table.clear(conns) end
+
+	-- attached adalah tabel berisi referensi Instance; kosongkan supaya
+	-- remote bisa dipasangi listener lagi di sesi berikutnya dan supaya
+	-- Instance lama tidak ditahan hidup oleh tabel ini.
+	if raid.ticketFeed.attached then
+		if table.clear then
+			table.clear(raid.ticketFeed.attached)
+		else
+			for k in pairs(raid.ticketFeed.attached) do
+				raid.ticketFeed.attached[k] = nil
+			end
+		end
+	end
+
+	raid.ticketFeed.hooked = 0
+	raid.ticketFeed.rawLogged = 0
+	return n
+end
+
 function raid.hookTicketFeed()
-	if raid.ticketFeed.hooked > 0 then return raid.ticketFeed.hooked end
+	-- Selalu bersihkan listener lama sebelum memasang yang baru.
+	-- `hooked > 0` TIDAK boleh dijadikan jalan pintas: nilai itu berasal
+	-- dari sesi sebelumnya yang Instance/remote-nya sudah tidak sama
+	-- setelah pindah place. Jalan pintas itu justru mencegah pemasangan
+	-- ulang yang benar sekaligus membiarkan listener lama menumpuk.
+	if raid.ticketFeed.hooked > 0 or #(raid.ticketFeed.conns or {}) > 0 then
+		raid.unhookTicketFeed()
+	end
 
 	local function attach(obj, why)
 		if not obj or not obj:IsA("RemoteEvent") then return end

@@ -314,26 +314,114 @@ end
 -- Kenapa perlu: print() dari Madium tidak masuk ke file log Roblox,
 -- sehingga kejadian di dalam game sulit diperiksa. File ini bisa dibaca
 -- langsung dari folder Workspace executor.
-function persist.debug(msg)
-	if not persist.available() then return end
-	local w = genv.writefile or _G.writefile
+--
+-- PENTING - kenapa di-buffer:
+-- Versi sebelumnya membaca seluruh file + menulis ulang SETIAP panggilan.
+-- `writefile` di executor bersifat sinkron dan menahan thread Roblox.
+--
+-- Bukti nyata dari forge_debug.log pemain: 26 baris per menit, termasuk
+-- 64 baris "Raid target" dalam satu sesi raid. Itu 26 kali baca+tulis
+-- file penuh per menit SELAMA bertarung, tepat saat CPU paling dibutuhkan.
+--
+-- Sekarang baris dikumpulkan di memori dan baru ditulis bila:
+--   * sudah lewat DEBUG_FLUSH_INTERVAL detik, atau
+--   * ada kejadian penting (kejadian penting tetap memaksa tulis segera
+--     supaya log tidak hilang saat Roblox menutup mendadak).
+--
+-- Isi log TIDAK berubah, hanya kapan ia menyentuh disk.
+--
+-- CATATAN REGISTER: seluruh state buffer disimpan sebagai medan tabel
+-- `persist`, BUKAN local baru. Chunk utama sudah memakai 192 local aktif
+-- dari batas 200; menambah 5 local di sini pernah mendorongnya ke 200
+-- (mentok) dan berisiko "too many local variables" pada perubahan
+-- berikutnya. Medan tabel tidak menempati register chunk.
+persist.debugFile = "forge_debug.log"
+persist.debugMaxLines = 120
+persist.debugFlushInterval = 5 -- detik
+persist.debugBuf = nil         -- daftar baris yang belum ditulis
+persist.debugLastFlush = 0     -- os.clock() saat terakhir menulis
+persist.debugDirty = false
+
+local function debugLoad()
+	if persist.debugBuf then return persist.debugBuf end
 	local r = genv.readfile or _G.readfile
 	local f = genv.isfile or _G.isfile
 
 	local body = ""
-	if type(f) == "function" then
-		local ok, exists = pcall(f, "forge_debug.log")
+	if type(r) == "function" and type(f) == "function" then
+		local ok, exists = pcall(f, persist.debugFile)
 		if ok and exists then
-			local okr, prev = pcall(r, "forge_debug.log")
+			local okr, prev = pcall(r, persist.debugFile)
 			if okr and type(prev) == "string" then body = prev end
 		end
 	end
 
 	local lines = {}
 	for line in string.gmatch(body, "[^\n]+") do lines[#lines + 1] = line end
-	while #lines >= 120 do table.remove(lines, 1) end
+	persist.debugBuf = lines
+	return persist.debugBuf
+end
 
-	lines[#lines + 1] = string.format("%s  %s", os.date("%H:%M:%S"), tostring(msg))
-	pcall(w, "forge_debug.log", table.concat(lines, "\n"))
+local function debugFlush(force)
+	local w = genv.writefile or _G.writefile
+	if type(w) ~= "function" then return end
+
+	local now = os.clock()
+	if not force and now - persist.debugLastFlush < persist.debugFlushInterval then return end
+	if not persist.debugDirty and not force then return end
+	if not persist.debugBuf then return end
+
+	-- Potong dari depan sebelum menulis, bukan satu-satu dengan
+	-- table.remove (yang menggeser seluruh isi tabel tiap baris).
+	local n = #persist.debugBuf
+	if n > persist.debugMaxLines then
+		local kept = {}
+		for i = n - persist.debugMaxLines + 1, n do kept[#kept + 1] = persist.debugBuf[i] end
+		persist.debugBuf = kept
+	end
+
+	local payload = table.concat(persist.debugBuf, "\n")
+	if pcall(w, persist.debugFile, payload) then
+		persist.debugLastFlush = now
+		persist.debugDirty = false
+	end
+end
+
+-- Dipanggil saat unload / sebelum Roblox menutup, supaya baris terakhir
+-- yang masih di memori tidak hilang.
+function persist.debugFlush()
+	pcall(debugFlush, true)
+end
+
+function persist.debug(msg)
+	if not persist.available() then return end
+
+	local buf = debugLoad()
+	buf[#buf + 1] = string.format("%s  %s", os.date("%H:%M:%S"), tostring(msg))
+	persist.debugDirty = true
+
+	-- Kejadian penting langsung ditulis: kalau Roblox menutup mendadak,
+	-- baris terakhir tetap ada di file.
+	if persist.isImportant(msg) then
+		pcall(debugFlush, true)
+	else
+		pcall(debugFlush, false)
+	end
+end
+
+-- Baris yang menandai perubahan keadaan besar. Ini yang paling sering
+-- dibutuhkan saat memeriksa crash, jadi tidak boleh tertinggal di memori.
+function persist.isImportant(msg)
+	if type(msg) ~= "string" then return false end
+	for _, key in ipairs({
+		"STOP", "error", "Error", "GAGAL", "gagal",
+		"Boss defeated", "Boss terdeteksi", "Cooldown",
+		"Raid dimulai", "Raid dihentikan", "Raid selesai",
+		"Tiket berubah", "TIDAK TERBACA", "Tas:",
+		"Boot ganda", "listener terpasang", "tidak ditemukan",
+	}) do
+		if string.find(msg, key, 1, true) then return true end
+	end
+	return false
 end
 

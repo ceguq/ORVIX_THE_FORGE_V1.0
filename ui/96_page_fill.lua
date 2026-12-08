@@ -362,6 +362,13 @@ local function unload()
 	if raidStop then pcall(raidStop) end
 	if arenaStop then pcall(arenaStop) end
 
+	-- Putus listener ReplicaWrite. Tanpa ini, setiap rejoin menambah satu
+	-- listener baru sementara yang lama tetap menempel, sehingga:
+	--   * event yang sama diproses berkali-kali (log "ReplicaWrite mentah"
+	--     muncul berulang dengan nilai identik), dan
+	--   * RAM Roblox naik terus sampai hang.
+	if raid and raid.unhookTicketFeed then pcall(raid.unhookTicketFeed) end
+
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	-- table.clear hanya ada di Luau; jaga kompatibilitas.
 	if table.clear then

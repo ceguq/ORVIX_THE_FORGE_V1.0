@@ -462,27 +462,115 @@ end
 -- Kenapa perlu: print() dari Madium tidak masuk ke file log Roblox,
 -- sehingga kejadian di dalam game sulit diperiksa. File ini bisa dibaca
 -- langsung dari folder Workspace executor.
-function persist.debug(msg)
-	if not persist.available() then return end
-	local w = genv.writefile or _G.writefile
+--
+-- PENTING - kenapa di-buffer:
+-- Versi sebelumnya membaca seluruh file + menulis ulang SETIAP panggilan.
+-- `writefile` di executor bersifat sinkron dan menahan thread Roblox.
+--
+-- Bukti nyata dari forge_debug.log pemain: 26 baris per menit, termasuk
+-- 64 baris "Raid target" dalam satu sesi raid. Itu 26 kali baca+tulis
+-- file penuh per menit SELAMA bertarung, tepat saat CPU paling dibutuhkan.
+--
+-- Sekarang baris dikumpulkan di memori dan baru ditulis bila:
+--   * sudah lewat DEBUG_FLUSH_INTERVAL detik, atau
+--   * ada kejadian penting (kejadian penting tetap memaksa tulis segera
+--     supaya log tidak hilang saat Roblox menutup mendadak).
+--
+-- Isi log TIDAK berubah, hanya kapan ia menyentuh disk.
+--
+-- CATATAN REGISTER: seluruh state buffer disimpan sebagai medan tabel
+-- `persist`, BUKAN local baru. Chunk utama sudah memakai 192 local aktif
+-- dari batas 200; menambah 5 local di sini pernah mendorongnya ke 200
+-- (mentok) dan berisiko "too many local variables" pada perubahan
+-- berikutnya. Medan tabel tidak menempati register chunk.
+persist.debugFile = "forge_debug.log"
+persist.debugMaxLines = 120
+persist.debugFlushInterval = 5 -- detik
+persist.debugBuf = nil         -- daftar baris yang belum ditulis
+persist.debugLastFlush = 0     -- os.clock() saat terakhir menulis
+persist.debugDirty = false
+
+local function debugLoad()
+	if persist.debugBuf then return persist.debugBuf end
 	local r = genv.readfile or _G.readfile
 	local f = genv.isfile or _G.isfile
 
 	local body = ""
-	if type(f) == "function" then
-		local ok, exists = pcall(f, "forge_debug.log")
+	if type(r) == "function" and type(f) == "function" then
+		local ok, exists = pcall(f, persist.debugFile)
 		if ok and exists then
-			local okr, prev = pcall(r, "forge_debug.log")
+			local okr, prev = pcall(r, persist.debugFile)
 			if okr and type(prev) == "string" then body = prev end
 		end
 	end
 
 	local lines = {}
 	for line in string.gmatch(body, "[^\n]+") do lines[#lines + 1] = line end
-	while #lines >= 120 do table.remove(lines, 1) end
+	persist.debugBuf = lines
+	return persist.debugBuf
+end
 
-	lines[#lines + 1] = string.format("%s  %s", os.date("%H:%M:%S"), tostring(msg))
-	pcall(w, "forge_debug.log", table.concat(lines, "\n"))
+local function debugFlush(force)
+	local w = genv.writefile or _G.writefile
+	if type(w) ~= "function" then return end
+
+	local now = os.clock()
+	if not force and now - persist.debugLastFlush < persist.debugFlushInterval then return end
+	if not persist.debugDirty and not force then return end
+	if not persist.debugBuf then return end
+
+	-- Potong dari depan sebelum menulis, bukan satu-satu dengan
+	-- table.remove (yang menggeser seluruh isi tabel tiap baris).
+	local n = #persist.debugBuf
+	if n > persist.debugMaxLines then
+		local kept = {}
+		for i = n - persist.debugMaxLines + 1, n do kept[#kept + 1] = persist.debugBuf[i] end
+		persist.debugBuf = kept
+	end
+
+	local payload = table.concat(persist.debugBuf, "\n")
+	if pcall(w, persist.debugFile, payload) then
+		persist.debugLastFlush = now
+		persist.debugDirty = false
+	end
+end
+
+-- Dipanggil saat unload / sebelum Roblox menutup, supaya baris terakhir
+-- yang masih di memori tidak hilang.
+function persist.debugFlush()
+	pcall(debugFlush, true)
+end
+
+function persist.debug(msg)
+	if not persist.available() then return end
+
+	local buf = debugLoad()
+	buf[#buf + 1] = string.format("%s  %s", os.date("%H:%M:%S"), tostring(msg))
+	persist.debugDirty = true
+
+	-- Kejadian penting langsung ditulis: kalau Roblox menutup mendadak,
+	-- baris terakhir tetap ada di file.
+	if persist.isImportant(msg) then
+		pcall(debugFlush, true)
+	else
+		pcall(debugFlush, false)
+	end
+end
+
+-- Baris yang menandai perubahan keadaan besar. Ini yang paling sering
+-- dibutuhkan saat memeriksa crash, jadi tidak boleh tertinggal di memori.
+function persist.isImportant(msg)
+	if type(msg) ~= "string" then return false end
+	for _, key in ipairs({
+		"STOP", "error", "Error", "GAGAL", "gagal",
+		"Boss defeated", "Boss terdeteksi", "Cooldown",
+		"Raid dimulai", "Raid dihentikan", "Raid selesai",
+		"Tiket berubah", "TIDAK TERBACA", "Tas:",
+		"Boot ganda", "listener terpasang", "tidak ditemukan",
+	}) do
+		if string.find(msg, key, 1, true) then return true end
+	end
+	return false
 end
 
 -- ===== ACTIONS (key = nama toggle / slider / pilihan) =====
@@ -2058,6 +2146,13 @@ local function unload()
 	-- menjadi lag parah (penyebab "lokal aman, loadstring lag").
 	if raidStop then pcall(raidStop) end
 	if arenaStop then pcall(arenaStop) end
+
+	-- Putus listener ReplicaWrite. Tanpa ini, setiap rejoin menambah satu
+	-- listener baru sementara yang lama tetap menempel, sehingga:
+	--   * event yang sama diproses berkali-kali (log "ReplicaWrite mentah"
+	--     muncul berulang dengan nilai identik), dan
+	--   * RAM Roblox naik terus sampai hang.
+	if raid and raid.unhookTicketFeed then pcall(raid.unhookTicketFeed) end
 
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	-- table.clear hanya ada di Luau; jaga kompatibilitas.
@@ -5337,8 +5432,62 @@ function raid.parseTicketReplica(...)
 	return nil
 end
 
+-- Putus SEMUA listener ReplicaWrite yang pernah dipasang.
+--
+-- Kenapa wajib: script dimuat ulang setiap pindah place (rejoin). Tanpa
+-- pemutusan, setiap sesi baru menambah satu listener sementara listener
+-- lama tetap hidup menempel di remote yang sama.
+--
+-- Bukti nyata dari forge_debug.log 02:36-03:44:
+--   * "Replica: listener terpasang" muncul 3x dalam 2 menit
+--   * "ReplicaWrite mentah: 2, {1=\"Stamina\"}, 453.1814" muncul 6x
+--     dengan nilai IDENTIK -> enam listener menangkap event yang sama
+--   * RAM Roblox naik 1.393 MB -> 2.379 MB lalu hang
+--
+-- Setiap listener juga memegang closure berisi `table.pack(...)`, jadi
+-- tiap event menahan memori sampai koneksinya diputus.
+function raid.unhookTicketFeed()
+	local conns = raid.ticketFeed and raid.ticketFeed.conns
+	if type(conns) ~= "table" then return 0 end
+
+	local n = 0
+	for i = #conns, 1, -1 do
+		local c = conns[i]
+		if c then
+			pcall(function() c:Disconnect() end)
+			n = n + 1
+		end
+		conns[i] = nil
+	end
+	if table.clear then table.clear(conns) end
+
+	-- attached adalah tabel berisi referensi Instance; kosongkan supaya
+	-- remote bisa dipasangi listener lagi di sesi berikutnya dan supaya
+	-- Instance lama tidak ditahan hidup oleh tabel ini.
+	if raid.ticketFeed.attached then
+		if table.clear then
+			table.clear(raid.ticketFeed.attached)
+		else
+			for k in pairs(raid.ticketFeed.attached) do
+				raid.ticketFeed.attached[k] = nil
+			end
+		end
+	end
+
+	raid.ticketFeed.hooked = 0
+	raid.ticketFeed.rawLogged = 0
+	return n
+end
+
 function raid.hookTicketFeed()
-	if raid.ticketFeed.hooked > 0 then return raid.ticketFeed.hooked end
+	-- Selalu bersihkan listener lama sebelum memasang yang baru.
+	-- `hooked > 0` TIDAK boleh dijadikan jalan pintas: nilai itu berasal
+	-- dari sesi sebelumnya yang Instance/remote-nya sudah tidak sama
+	-- setelah pindah place. Jalan pintas itu justru mencegah pemasangan
+	-- ulang yang benar sekaligus membiarkan listener lama menumpuk.
+	if raid.ticketFeed.hooked > 0 or #(raid.ticketFeed.conns or {}) > 0 then
+		raid.unhookTicketFeed()
+	end
 
 	local function attach(obj, why)
 		if not obj or not obj:IsA("RemoteEvent") then return end
@@ -6176,7 +6325,18 @@ function raid.step(token)
 		local found = raid.findMob(root.Position, cfg.scanRadius)
 		if found then
 			raid.target = found
-			logForge("Raid target: " .. found.Name)
+			-- Log hanya saat JENIS mob berubah, bukan setiap mob baru.
+			--
+			-- Versi sebelumnya mencatat tiap mob sehingga satu sesi raid
+			-- menghasilkan 64 baris "Raid target" (bukti: forge_debug.log
+			-- 02:36-03:44). Nama mob selalu berakhiran angka unik, jadi
+			-- membandingkan nama utuh tidak berguna; yang diambil hanya
+			-- bagian hurufnya.
+			local kind = tostring(found.Name):gsub("%d+$", "")
+			if raid.lastTargetKind ~= kind then
+				raid.lastTargetKind = kind
+				logForge("Raid target: " .. kind)
+			end
 		end
 	end
 

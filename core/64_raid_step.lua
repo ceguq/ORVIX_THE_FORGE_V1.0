@@ -80,7 +80,18 @@ function raid.step(token)
 		local found = raid.findMob(root.Position, cfg.scanRadius)
 		if found then
 			raid.target = found
-			logForge("Raid target: " .. found.Name)
+			-- Log hanya saat JENIS mob berubah, bukan setiap mob baru.
+			--
+			-- Versi sebelumnya mencatat tiap mob sehingga satu sesi raid
+			-- menghasilkan 64 baris "Raid target" (bukti: forge_debug.log
+			-- 02:36-03:44). Nama mob selalu berakhiran angka unik, jadi
+			-- membandingkan nama utuh tidak berguna; yang diambil hanya
+			-- bagian hurufnya.
+			local kind = tostring(found.Name):gsub("%d+$", "")
+			if raid.lastTargetKind ~= kind then
+				raid.lastTargetKind = kind
+				logForge("Raid target: " .. kind)
+			end
 		end
 	end
 
