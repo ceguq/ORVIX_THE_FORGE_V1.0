@@ -135,7 +135,17 @@ local setPage = function() end
 -- Tanpa URL, rejoin tidak bisa jalan karena sesi baru tidak punya
 -- sumber kode untuk dijalankan.
 local persist = {
-	url = "https://raw.githubusercontent.com/ceguq/the_forge_v1/main/the_forge_v1.lua",
+	-- URL ini dipakai queue_on_teleport untuk memuat ulang skrip di place
+	-- berikutnya (pulau -> arena raid -> pulau). WAJIB menunjuk repo yang
+	-- berisi versi skrip yang sedang dipakai.
+	--
+	-- BUG yang pernah terjadi: URL menunjuk repo LAMA
+	-- (ceguq/the_forge_v1) yang isinya masih versi sebelum perbaikan.
+	-- Akibatnya di arena raid yang termuat versi lama: tas dibuka di
+	-- tengah tarung, dan Auto Raid berhenti di "menunggu tiket terbaca".
+	-- Tampak seperti "skrip tidak mau load otomatis" padahal sebenarnya
+	-- yang dimuat versi yang salah.
+	url = "https://raw.githubusercontent.com/ceguq/ORVIX_THE_FORGE_V1.0/main/the_forge_v1.lua",
 	file = "forge_state.json",
 	-- Penanda sesi: satu nilai unik per kali script dimuat. Dipakai agar
 	-- auto-resume tidak menyalakan ulang mode yang baru saja dinyalakan
