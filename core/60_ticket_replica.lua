@@ -217,17 +217,48 @@ function raid.unhookTicketFeed()
 	end
 
 	raid.ticketFeed.hooked = 0
-	raid.ticketFeed.rawLogged = 0
+	-- JANGAN reset rawLogged di sini.
+	--
+	-- Nilai itu adalah penghitung seumur sesi: "sudah berapa payload
+	-- mirip-tiket yang dicatat". Bila direset setiap kali listener
+	-- dipasang ulang, batas 6 tidak pernah tercapai dan log dibanjiri
+	-- "ReplicaWrite mentah" (terbukti di log pemain: ratusan baris
+	-- Stamina berulang tiap detik).
 	return n
 end
 
 function raid.hookTicketFeed()
-	-- Selalu bersihkan listener lama sebelum memasang yang baru.
-	-- `hooked > 0` TIDAK boleh dijadikan jalan pintas: nilai itu berasal
-	-- dari sesi sebelumnya yang Instance/remote-nya sudah tidak sama
-	-- setelah pindah place. Jalan pintas itu justru mencegah pemasangan
-	-- ulang yang benar sekaligus membiarkan listener lama menumpuk.
-	if raid.ticketFeed.hooked > 0 or #(raid.ticketFeed.conns or {}) > 0 then
+	-- FUNGSI INI DIPANGGIL TIAP ~3 DETIK oleh raid.refreshTicket().
+	--
+	-- Karena itu ia HARUS idempoten: bila listener yang sudah terpasang
+	-- masih menempel pada remote yang sah, jangan disentuh sama sekali.
+	--
+	-- Kesalahan sebelumnya: fungsi ini memutus lalu memasang ulang setiap
+	-- panggilan. Akibatnya log dipenuhi "listener terpasang" tiap 3 detik
+	-- dan listener dibuat-hancurkan terus-menerus.
+	--
+	-- Penjaga `hooked > 0` saja juga tidak cukup: setelah pindah place,
+	-- angka itu masih > 0 padahal remote lama sudah mati. Jadi yang
+	-- diperiksa adalah apakah SEMUA remote yang tercatat masih hidup.
+	if raid.ticketFeed.hooked > 0 then
+		local allAlive = true
+		for obj in pairs(raid.ticketFeed.attached or {}) do
+			-- `Parent ~= nil` berarti Instance masih terpasang di pohon
+			-- game. Setelah pindah place, remote lama kehilangan Parent.
+			local ok, parent = pcall(function() return obj.Parent end)
+			if not ok or parent == nil then
+				allAlive = false
+				break
+			end
+		end
+		if allAlive then
+			return raid.ticketFeed.hooked
+		end
+		-- Remote lama sudah mati: bersihkan lalu pasang lagi di bawah.
+		raid.unhookTicketFeed()
+	end
+
+	if #(raid.ticketFeed.conns or {}) > 0 then
 		raid.unhookTicketFeed()
 	end
 
@@ -280,7 +311,20 @@ function raid.hookTicketFeed()
 					logForge("ReplicaWrite mentah: " .. render())
 				end
 
-				local q = raid.parseTicketReplica(table.unpack(a, 1, a.n))
+				-- JALUR CEPAT: hanya parse bila payload menyebut tiket.
+				--
+				-- Sebelumnya parseTicketReplica dipanggil untuk SETIAP
+				-- event, termasuk "Stamina" dan "StaminaRegenTimer" yang
+				-- datang puluhan kali per detik. Fungsi itu membuat tabel
+				-- baru + menelusuri semua argumen, jadi biayanya terbuang.
+				--
+				-- log menunjukkan dampaknya: ratusan baris
+				-- "ReplicaWrite mentah: 106, {1=\"Stamina\"}" per menit.
+				if not mentionsTicket then return end
+
+				-- CATATAN: versi asli memanggil parseTicketReplica DUA KALI
+				-- berturut-turut pada baris yang identik (bug di sumber,
+				-- bukan akibat pemecahan). Cukup sekali.
 				local q = raid.parseTicketReplica(table.unpack(a, 1, a.n))
 				if q ~= nil then
 					-- PENTING: angka pada ReplicaWrite RaidTicket BUKAN
