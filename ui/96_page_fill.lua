@@ -369,6 +369,16 @@ local function unload()
 	--   * RAM Roblox naik terus sampai hang.
 	if raid and raid.unhookTicketFeed then pcall(raid.unhookTicketFeed) end
 
+	-- Putus listener RaidRestarted (retry). Koneksinya disimpan di genv
+	-- sehingga tanpa pemutusan ini ia bertahan melewati reload dan
+	-- menumpuk setiap kali script dieksekusi ulang saat raid berjalan.
+	if raid and raid.unhookRetrySignals then pcall(raid.unhookRetrySignals) end
+
+	-- Tulis sisa baris log yang masih di buffer. Tanpa ini, baris
+	-- terakhir sebelum reload bisa hilang karena persist.debug tidak
+	-- lagi menulis ke disk setiap panggilan.
+	if persist and persist.debugFlush then pcall(persist.debugFlush) end
+
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	-- table.clear hanya ada di Luau; jaga kompatibilitas.
 	if table.clear then

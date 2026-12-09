@@ -2154,6 +2154,16 @@ local function unload()
 	--   * RAM Roblox naik terus sampai hang.
 	if raid and raid.unhookTicketFeed then pcall(raid.unhookTicketFeed) end
 
+	-- Putus listener RaidRestarted (retry). Koneksinya disimpan di genv
+	-- sehingga tanpa pemutusan ini ia bertahan melewati reload dan
+	-- menumpuk setiap kali script dieksekusi ulang saat raid berjalan.
+	if raid and raid.unhookRetrySignals then pcall(raid.unhookRetrySignals) end
+
+	-- Tulis sisa baris log yang masih di buffer. Tanpa ini, baris
+	-- terakhir sebelum reload bisa hilang karena persist.debug tidak
+	-- lagi menulis ke disk setiap panggilan.
+	if persist and persist.debugFlush then pcall(persist.debugFlush) end
+
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	-- table.clear hanya ada di Luau; jaga kompatibilitas.
 	if table.clear then
@@ -5734,14 +5744,68 @@ end
 --
 -- RaidRestarted adalah penanda sukses paling andal. Kita pasang listener
 -- sekali saja (lazy), tidak memindai berulang.
-raid.retrySignals = { restarted = false, hooked = false, conns = {} }
+-- Koneksi retry disimpan di genv, BUKAN hanya di tabel raid.
+--
+-- Bug yang diperbaiki: versi sebelumnya membuat tabel baru di sini
+-- setiap kali script dimuat. Koneksi dari sesi sebelumnya tidak pernah
+-- diputus dan referensinya hilang begitu tabel diganti, sehingga setiap
+-- reload meninggalkan listener RaidRestarted yang tetap hidup. Saat
+-- reload saat raid berjalan, itu menumpuk terus.
+local retryGenv = (getgenv and getgenv()) or _G
+retryGenv.__OrvixRetryConns = retryGenv.__OrvixRetryConns or {}
+raid.retrySignals = {
+	restarted = false,
+	hooked = false,
+	conns = retryGenv.__OrvixRetryConns,
+}
+raid.retrySignals.attached = {}
+
+-- Putus semua listener retry. Dipanggil sebelum memasang yang baru dan
+-- dari unload(), supaya tidak ada koneksi yang tertinggal.
+function raid.unhookRetrySignals()
+	local conns = retryGenv.__OrvixRetryConns
+	if type(conns) ~= "table" then return 0 end
+	local n = 0
+	for i = #conns, 1, -1 do
+		local c = conns[i]
+		if c then
+			pcall(function() c:Disconnect() end)
+			n = n + 1
+		end
+		conns[i] = nil
+	end
+	if table.clear then table.clear(conns) end
+
+	-- Kosongkan `attached` (penjaga agar remote tidak di-hook dua kali).
+	-- WAJIB dikosongkan juga saat table.clear tidak tersedia (Lua 5.3
+	-- tidak punya table.clear): tanpa ini, remote lama tetap dianggap
+	-- "sudah terpasang" sehingga hook berikutnya memasang 0 koneksi.
+	local attached = raid.retrySignals and raid.retrySignals.attached
+	if attached then
+		if table.clear then
+			table.clear(attached)
+		else
+			for k in pairs(attached) do attached[k] = nil end
+		end
+	end
+	if raid.retrySignals then raid.retrySignals.hooked = false end
+	return n
+end
 
 function raid.hookRetrySignals()
 	if raid.retrySignals.hooked then return end
+
+	-- Bersihkan sisa koneksi sesi sebelumnya sebelum memasang yang baru.
+	raid.unhookRetrySignals()
 	raid.retrySignals.hooked = true
 
 	local function tryConnect(obj)
 		if not obj or not obj:IsA("RemoteEvent") then return end
+		-- Satu remote bisa ditemukan lewat beberapa jalur (FindFirstChild
+		-- dan GetDescendants). Tanpa penjaga ini, listener terpasang dua
+		-- kali pada objek yang sama.
+		if raid.retrySignals.attached[obj] then return end
+		raid.retrySignals.attached[obj] = true
 		local ok = pcall(function()
 			local c = obj.OnClientEvent:Connect(function()
 				raid.retrySignals.restarted = true
