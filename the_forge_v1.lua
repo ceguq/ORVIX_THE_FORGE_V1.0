@@ -666,6 +666,11 @@ local ACTIONS = {
 		cfg.sellEnabled = on
 		logForge("Sell: " .. (on and "ON" or "OFF"))
 		if sell and sell.save then pcall(sell.save) end
+		pcall(function()
+			if genv.__orvixApplySellEnabled then
+				genv.__orvixApplySellEnabled(cfg.sellEnabled)
+			end
+		end)
 	end,
 	["Kategori Sell"]       = function(value, index)
 		cfg.sellCategory = index or 1
@@ -2056,12 +2061,23 @@ buttonRow(bRun, "STOP DARURAT", function() arenaStop() end, true)
 do
 	local bSell = cardBox(pSell, "Sell")
 	local sellToggle = toggleRow(bSell, "Sell", "Sell", cfg.sellEnabled)
+
+	local setSellInfo = infoRow(bSell, "Database", "belum dimuat")
+	local setAutoInfo = infoRow(bSell, "Auto Sell", "mati")
+
+	local function updateAutoInfo()
+		if not setAutoInfo then return end
+		setAutoInfo(cfg.sellEnabled
+			and "ON - jual non-favorit sebelum masuk raid"
+			or "mati (nyalakan toggle Sell)")
+	end
+	updateAutoInfo()
+
 	-- Dipakai core/66_sell.lua untuk memulihkan toggle dari database.
 	genv.__orvixApplySellEnabled = function(on)
 		if sellToggle and sellToggle.Set then sellToggle.Set(on == true) end
+		updateAutoInfo()
 	end
-
-	local setSellInfo = infoRow(bSell, "Database", "belum dimuat")
 
 	-- Deklarasi maju: tab memanggil refresh saat diklik.
 	local refreshSellList
@@ -2107,9 +2123,9 @@ do
 		if #items == 0 then
 			sellList.Add("(belum ada data - tekan PINDAI KATALOG)", false, function() end)
 		end
-		setSellInfo(string.format("%s: %d item | dipilih %d | auto jual saat masuk raid: %s",
-			kat, #items, jumlahDipilih(),
-			cfg.sellEnabled and "ON" or "OFF"))
+		setSellInfo(string.format("%s: %d item | dipilih %d",
+			kat, #items, jumlahDipilih()))
+		updateAutoInfo()
 	end
 
 	-- Dipanggil ACTIONS["Kategori Item"] / perubahan tab.

@@ -69,6 +69,11 @@ local ACTIONS = {
 		cfg.sellEnabled = on
 		logForge("Sell: " .. (on and "ON" or "OFF"))
 		if sell and sell.save then pcall(sell.save) end
+		pcall(function()
+			if genv.__orvixApplySellEnabled then
+				genv.__orvixApplySellEnabled(cfg.sellEnabled)
+			end
+		end)
 	end,
 	["Kategori Sell"]       = function(value, index)
 		cfg.sellCategory = index or 1
