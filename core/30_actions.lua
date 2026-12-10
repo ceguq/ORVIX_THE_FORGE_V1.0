@@ -68,6 +68,7 @@ local ACTIONS = {
 	["Sell"]                = function(on)
 		cfg.sellEnabled = on
 		logForge("Sell: " .. (on and "ON" or "OFF"))
+		if sell and sell.save then pcall(sell.save) end
 	end,
 	["Kategori Sell"]       = function(value, index)
 		cfg.sellCategory = index or 1

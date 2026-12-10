@@ -79,14 +79,31 @@ local cfg = {
 	retryWindow = 25,
 
 	-- ---------- SELL ----------
-	-- UI dulu; mesin penjualan belum dipasang.
+	-- Mesin penjualan: core/66_sell.lua
 	sellEnabled = false,
-	-- 1 = Batu Rune (satu-satunya kategori untuk sekarang).
+	-- Indeks kategori aktif (SELL_CATEGORIES).
 	sellCategory = 1,
-	-- Nama rune yang dipilih di dropdown. Kosong = belum dipilih.
+	-- Nama rune lama (tetap ada agar ACTIONS lama tidak error).
 	sellRune = "",
-	-- Isi dropdown, diisi dari Stash saat pengguna menekan MUAT.
 	sellRunes = {},
+	-- Katalog hasil pindai panel jual: [kategori] = {{id=, name=, qty=}, ...}
+	sellKatalog = {},
+	-- Pilihan tersimpan: [kategori] = { [idItem] = true }
+	sellPick = {},
+	-- Berkas database (katalog + pilihan + koordinat + pengaturan auto).
+	sellDBFile = "orvix_sell_db.json",
+	-- Auto sell. Hanya berjalan bila sellEnabled = true.
+	-- off | raid | interval | full
+	sellAuto = "off",
+	sellInterval = 600,      -- detik (mode interval)
+	sellLastAt = 0,          -- cap waktu terakhir (interval)
+	sellLastReturn = "",     -- penanda balik raid terakhir
+	sellLastPlace = "",      -- PlaceId terakhir (deteksi balik dari arena)
+	sellFullPct = 98,        -- persen kapasitas tas (mode full)
+	sellFullCooldown = 120,  -- detik jeda antar percobaan (mode full)
+	sellFullAt = 0,
+	-- Koordinat NPC penjual (Greedy Cey).
+	sellCoord = Vector3.new(-65.41, 21.59, -447.23),
 }
 
 -- Pilihan tier Asura di gate. UI menampilkan nomor, engine memakai angkanya.
@@ -107,8 +124,13 @@ local setModeText = function() end
 local setTiketText = function() end
 -- Sell: kategori & penerap visibilitas baris rune. Dideklarasikan maju
 -- karena ACTIONS (dibuat sebelum UI) memanggilnya.
-local SELL_CATEGORIES = {"Batu Rune"}
+-- Kategori mengikuti tab panel jual game (bukan tab Stash: klasifikasinya
+-- BERBEDA -- sudah dibuktikan; Consumable tidak bisa dijual).
+local SELL_CATEGORIES = {"Ore", "Essence", "Quest", "Rune"}
 local applySellCategory = function() end
+-- Deklarasi maju mesin penjualan (core/66_sell.lua). UI Sell dibuat lebih
+-- dulu, tetapi hanya memanggil fungsi ini saat tombol diklik.
+local sell = nil
 -- Tabel `raid` didefinisikan jauh di bawah (mesin raid), sedangkan tombol
 -- Sell di halaman Combat sudah membutuhkannya saat diklik. Tanpa
 -- deklarasi maju ini, callback melihat `raid` sebagai nil:

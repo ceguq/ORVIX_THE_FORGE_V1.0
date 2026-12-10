@@ -113,99 +113,192 @@ buttonRow(bRun, "STOP DARURAT", function() arenaStop() end, true)
 -- ------------------------------------------------------------
 -- HALAMAN SELL
 -- ------------------------------------------------------------
--- Mesin penjualan belum dipasang. Halaman ini hanya menyediakan kontrol
--- dan mencatat pilihan pengguna ke cfg, supaya logika bisa disambungkan
--- belakangan tanpa mengubah tata letak.
-local bSell = cardBox(pSell, "Sell")
-toggleRow(bSell, "Sell", "Sell", cfg.sellEnabled)
+-- Mesin: core/66_sell.lua (dideklarasi maju sebagai `sell`).
+--
+-- Fakta penting: kategori di TAS berbeda dari kategori di PANEL JUAL.
+-- Katalog karena itu dipindai dari panel jual, bukan dari Stash.
+--
+-- Semua variabel blok ini dibungkus do..end supaya tidak menambah
+-- register local chunk (batas 200).
+do
+	local bSell = cardBox(pSell, "Sell")
+	local sellToggle = toggleRow(bSell, "Sell", "Sell", cfg.sellEnabled)
+	-- Dipakai core/66_sell.lua untuk memulihkan toggle dari database.
+	genv.__orvixApplySellEnabled = function(on)
+		if sellToggle and sellToggle.Set then sellToggle.Set(on == true) end
+	end
 
--- Membaca nama item dari Stash. Hanya NAMA, tidak ada penjualan.
-local function loadRuneNames()
-	local out = {}
-	local stash = raid and raid.findStash and raid.findStash()
-	if not stash then return out end
-	for _, obj in ipairs(stash:GetDescendants()) do
-		if obj:IsA("TextLabel") and obj.Name == "ItemName" then
-			local nm = (obj.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-			if nm ~= "" then
-				local low = string.lower(nm)
-				-- Hanya nama yang benar-benar batu rune.
-				if low:find("rune", 1, true) or low:find("batu", 1, true) then
-					local dup = false
-					for _, v in ipairs(out) do
-						if v == nm then dup = true break end
-					end
-					if not dup then out[#out + 1] = nm end
-				end
-			end
+	local setSellInfo = infoRow(bSell, "Database", "belum dimuat")
+
+	-- Deklarasi maju: tab memanggil refresh saat diklik.
+	local refreshSellList
+	local intCap
+	local intTabs
+
+	-- Kategori: 4 kotak memanjang ke samping (tanpa dropdown),
+	-- diletakkan tepat di bawah baris Database.
+	captionRow(bSell, "Kategori item")
+	local sellTabs = tabRow(bSell, SELL_CATEGORIES, function(name)
+		for i, v in ipairs(SELL_CATEGORIES) do
+			if v == name then cfg.sellCategory = i break end
 		end
+		if refreshSellList then refreshSellList() end
+	end)
+
+	-- Pemicu auto sell. Hanya berjalan bila toggle Sell = ON.
+	local AUTO_KEYS = {
+		["Off"] = "off", ["Habis Raid"] = "raid",
+		["Interval"] = "interval", ["Tas Penuh"] = "full",
+	}
+	local AUTO_LABEL = {off = "Off", raid = "Habis Raid",
+		interval = "Interval", full = "Tas Penuh"}
+	local function autoLabel()
+		return AUTO_LABEL[cfg.sellAuto] or "Off"
 	end
-	table.sort(out)
-	return out
+	captionRow(bSell, "Auto sell saat")
+	-- Deklarasi maju: callback di bawah memakai autoTabs.Set.
+	local autoTabs
+	autoTabs = tabRow(bSell,
+		{"Off", "Habis Raid", "Interval", "Tas Penuh"}, function(name)
+			cfg.sellAuto = AUTO_KEYS[name] or "off"
+			if sell and sell.save then pcall(sell.save) end
+			autoTabs.Set(name)
+			-- Baris interval hanya relevan pada mode Interval.
+			if intCap then intCap.Visible = (cfg.sellAuto == "interval") end
+			if intTabs then
+				intTabs.Frame.Visible = (cfg.sellAuto == "interval")
+			end
+			if refreshSellList then refreshSellList() end
+			logForge("Sell auto: " .. tostring(name))
+		end)
+	autoTabs.Set(autoLabel())
+
+	-- Interval (berlaku saat pemicu = Interval).
+	intCap = captionRow(bSell, "Interval")
+	local INT_VAL = {["5 mnt"] = 300, ["10 mnt"] = 600,
+		["30 mnt"] = 1800, ["60 mnt"] = 3600}
+	local function intLabel()
+		local cur = tonumber(cfg.sellInterval) or 600
+		for lbl, v in pairs(INT_VAL) do
+			if v == cur then return lbl end
+		end
+		return "10 mnt"
+	end
+	intTabs = tabRow(bSell, {"5 mnt", "10 mnt", "30 mnt", "60 mnt"},
+		function(name)
+			cfg.sellInterval = INT_VAL[name] or 600
+			if sell and sell.save then pcall(sell.save) end
+			intTabs.Set(name)
+			if refreshSellList then refreshSellList() end
+			logForge("Sell auto interval: " .. tostring(name))
+		end)
+	intTabs.Set(intLabel())
+	intCap.Visible = (cfg.sellAuto == "interval")
+	intTabs.Frame.Visible = (cfg.sellAuto == "interval")
+
+	local sellList = checkListRow(bSell, 180)
+
+	local function kategoriAktif()
+		return SELL_CATEGORIES[cfg.sellCategory] or SELL_CATEGORIES[1]
+	end
+
+	local function jumlahDipilih()
+		local n = 0
+		for _, set in pairs(cfg.sellPick) do
+			for _ in pairs(set) do n = n + 1 end
+		end
+		return n
+	end
+
+	refreshSellList = function()
+		sellList.Clear()
+		local kat = kategoriAktif()
+		local items = (sell and sell.items and sell.items(kat)) or {}
+		local pick = cfg.sellPick[kat] or {}
+		for _, it in ipairs(items) do
+			local txt = it.name
+			if it.qty and it.qty ~= "" then txt = txt .. "  " .. it.qty end
+			sellList.Add(txt, pick[it.id] == true, function()
+				if sell and sell.toggle then sell.toggle(kat, it.id) end
+				refreshSellList()
+			end)
+		end
+		if #items == 0 then
+			sellList.Add("(belum ada data - tekan PINDAI KATALOG)", false, function() end)
+		end
+		setSellInfo(string.format("%s: %d item | dipilih %d | auto %s",
+			kat, #items, jumlahDipilih(), tostring(cfg.sellAuto)))
+	end
+
+	-- Dipanggil ACTIONS["Kategori Item"] / perubahan tab.
+	applySellCategory = function(name)
+		for i, v in ipairs(SELL_CATEGORIES) do
+			if v == name then cfg.sellCategory = i break end
+		end
+		if sellTabs then sellTabs.Set(name) end
+		if refreshSellList then refreshSellList() end
+	end
+
+	sellTabs.Set(kategoriAktif())
+
+	buttonRow(bSell, "PINDAI KATALOG (butuh NPC)", function()
+		if not sell then logForge("Sell: mesin belum siap") return end
+		task.spawn(function()
+			local ok, err = pcall(sell.pindai)
+			if not ok then logForge("Sell: error pindai -> " .. tostring(err)) end
+			refreshSellList()
+		end)
+	end)
+
+	buttonRow(bSell, "PILIH SEMUA (kategori)", function()
+		local kat = kategoriAktif()
+		if sell and sell.pilihSemua then sell.pilihSemua(kat) end
+		refreshSellList()
+	end)
+
+	buttonRow(bSell, "KOSONGKAN (kategori)", function()
+		local kat = kategoriAktif()
+		if sell and sell.kosongkan then sell.kosongkan(kat) end
+		refreshSellList()
+	end)
+
+	-- Mode 1: jual semua yang TIDAK difavoritkan (favorit = yang disimpan).
+	buttonRow(bSell, "JUAL NON-FAVORIT", function()
+		if not cfg.sellEnabled then
+			logForge("Sell: aktifkan toggle Sell dulu")
+			return
+		end
+		if not sell then logForge("Sell: mesin belum siap") return end
+		task.spawn(function()
+			local ok, err = pcall(sell.jualNonFavorit)
+			if not ok then logForge("Sell: error non-favorit -> " .. tostring(err)) end
+			refreshSellList()
+		end)
+	end)
+
+	-- Mode 2: jual item yang dicentang di daftar.
+	buttonRow(bSell, "JUAL PILIHAN", function()
+		if not cfg.sellEnabled then
+			logForge("Sell: aktifkan toggle Sell dulu")
+			return
+		end
+		if not sell then logForge("Sell: mesin belum siap") return end
+		task.spawn(function()
+			local ok, err = pcall(sell.jual)
+			if not ok then logForge("Sell: error jual -> " .. tostring(err)) end
+			refreshSellList()
+		end)
+	end)
+
+	buttonRow(bSell, "DIAG SELL", function()
+		if sell and sell.diag then sell.diag() end
+		if sell and sell.autoInfo then logForge("Sell diag: " .. sell.autoInfo()) end
+	end)
+
+	-- Muat database sekali (tanpa NPC).
+	if sell and sell.load then pcall(sell.load) end
+	refreshSellList()
 end
-
--- Deklarasi maju SEKALI. Closure dropdown di bawah menulis ke variabel
--- ini; baris info-nya dibuat setelah dropdown agar urutannya rapi
--- (kategori -> batu rune -> data). Versi lama mendeklarasikan ulang
--- dengan `local` kedua sehingga closure menulis ke fungsi kosong.
-local setSellInfo = function() end
-
-local sellCatRow = dropdownRow(bSell, "Kategori Item")
-sellCatRow.SetOptions(SELL_CATEGORIES)
-sellCatRow.Set(SELL_CATEGORIES[cfg.sellCategory] or SELL_CATEGORIES[1])
-
--- Baris pilihan batu rune, hanya tampil saat kategori "Batu Rune".
--- Daftar dibaca ULANG setiap dropdown dibuka, jadi tidak basi ketika
--- pemain baru memperoleh rune. Tombol MUAT tetap ada untuk memaksa
--- baca tanpa membuka dropdown.
-local sellRuneRow = dropdownRow(bSell, "Batu Rune", function()
-	local list = loadRuneNames()
-	cfg.sellRunes = list
-	if #list == 0 then
-		setSellInfo("tidak ada rune (buka Stash)")
-	else
-		setSellInfo(string.format("%d rune", #list))
-	end
-	return list
-end)
-sellRuneRow.SetOptions(cfg.sellRunes)
-sellRuneRow.Set(cfg.sellRune)
-
-setSellInfo = infoRow(bSell, "Data rune", "belum dimuat")
-
-local function applySellCategoryImpl(name)
-	-- Kategori saat ini hanya satu, tetapi struktur ini menyiapkan
-	-- penambahan kategori berikutnya.
-	sellRuneRow._row.Visible = (name == "Batu Rune")
-end
-applySellCategory = applySellCategoryImpl
-applySellCategory(SELL_CATEGORIES[cfg.sellCategory] or SELL_CATEGORIES[1])
-
-buttonRow(bSell, "MUAT DAFTAR RUNE", function()
-	local list = loadRuneNames()
-	cfg.sellRunes = list
-	sellRuneRow.SetOptions(list)
-	if #list == 0 then
-		setSellInfo("tidak ada rune (buka Stash)")
-		logForge("Sell: tidak ada rune ditemukan di Stash")
-	else
-		setSellInfo(string.format("%d rune", #list))
-		logForge(string.format("Sell: %d rune dimuat", #list))
-	end
-end)
-
-buttonRow(bSell, "JUAL YANG DIPILIH", function()
-	if not cfg.sellEnabled then
-		logForge("Sell: aktifkan toggle Sell dulu")
-		return
-	end
-	if cfg.sellRune == "" then
-		logForge("Sell: belum ada batu rune yang dipilih")
-		return
-	end
-	logForge("Sell: UI siap, mesin penjualan belum dipasang ("
-		.. cfg.sellRune .. ")")
-end)
 
 infoRow(pSetting, "Tombol tampil/sembunyi", "RightShift")
 

@@ -303,3 +303,87 @@ Test yang ada: `test128` s/d `test204` (40+). Yang penting:
 3. Jangan potong/tempel berdasarkan nomor baris tanpa memeriksa hasil.
 4. Jangan klaim "terverifikasi" untuk uji mock. Sebut apa adanya.
 5. Setiap selesai edit: cek sintaks, cek locals, cek titik panggilan, regresi.
+
+---
+
+## 9. Perubahan logika: Mesin Sell (core/66_sell.lua)
+
+Ditambahkan **setelah** Tahap 2, jadi build **berbeda** dari
+`SCRIPT_V4.2/the_forge_v1.lua` (diharapkan).
+
+Ringkas:
+- Modul baru `core/66_sell.lua` di-include sebelum `core/99_start.lua`.
+- `core/20_config.lua`: `SELL_CATEGORIES = {"Ore","Essence","Quest","Rune"}`,
+  deklarasi maju `local sell`, dan field cfg baru
+  `sellKatalog/sellPick/sellDBFile/sellCoord`.
+- `ui/95_components.lua`: komponen baru `checkListRow` (daftar centang) dan `tabRow` (deret tab horizontal, tanpa dropdown).
+- `ui/96_page_fill.lua`: halaman Sell memakai 4 tab kategori horizontal tepat di bawah baris Database + checklist + tombol `JUAL NON-FAVORIT` dan `JUAL PILIHAN`
+  PINDAI KATALOG / PILIH SEMUA / KOSONGKAN / JUAL PILIHAN / DIAG.
+- Batas local: 197/200 (build lolos `tools/checklocals.js`).
+
+Fakta game yang dipakai (diverifikasi di client):
+- Kategori **TAS berbeda** dari **PANEL JUAL**: Essence 9 vs 14,
+  Quest 16 vs 1, Consumable 19 vs 0 (tidak bisa dijual). Katalog karena
+  itu dipindai dari panel jual, bukan dari Stash.
+- Dialog NPC: `PlayerGui.DialogueUI.ResponseBillboard.List.<frame>.Button`,
+  buka = `Yes.`, konfirmasi = `Deal.`, batal = `Goodbye.`
+- Panel: `PlayerGui.Sell.MiscSell`; item di
+  `Frame.LeftMain.Background.TemplateParent`; pilih = `.Main.Select`;
+  penanda = `.Main.SellPick.Visible`.
+- Teleport CFrame langsung dari pulau lain **ditolak server**. Yang bekerja:
+  `WaypointService.RF.RequestTeleport(waypoint terdekat)` -> tunggu tiba ->
+  lompat pendek ke koordinat NPC.
+- Prompt hanya aktif dalam `MaxActivationDistance` (~10.5), sedangkan
+  koordinat NPC bisa menyisakan ~13 studs; pemain digeser ke ~6 studs.
+
+Database: `orvix_sell_db.json` (katalog + pilihan + koordinat), dibaca saat
+script dimuat sehingga daftar item bisa dibuka **tanpa ke NPC**.
+
+Dua mode jual (`sell.jualNonFavorit` / `sell.jual`):
+1. **JUAL NON-FAVORIT** - membaca tiap kartu, melewati yang dibintangi,
+   lalu memilih sisanya. Bukti uji: 131 dipilih, 98 favorit dilewati,
+   0 favorit ikut terpilih (jumlah = 229 total).
+2. **JUAL PILIHAN** - hanya item yang dicentang/di-DB.
+
+Favorit di panel: bintang `Main.SellFav`, EMAS = favorit
+(`ImageColor3` ~ 1, 0.76, 0.28), ABU = bukan. Modul game sendiri juga
+mengecualikan favorit dari "Select matching" dan membuangnya dari Basket.
+---
+
+## 10. Auto Sell (core/66_sell.lua)
+
+Saklar induk: toggle **Sell**. Auto hanya berjalan bila `cfg.sellEnabled = true`.
+Tampilan halaman Sell (urutan baris):
+1. Toggle `Sell`
+2. Baris `Database`
+3. Judul `KATEGORI ITEM` + 4 tab (Ore/Essence/Quest/Rune)
+4. Judul `AUTO SELL SAAT` + 4 tab (Off/Habis Raid/Interval/Tas Penuh)
+5. Judul `INTERVAL` + 4 tab (5/10/30/60 mnt) - HANYA tampil saat mode Interval
+6. Checklist item
+7. Tombol aksi
+
+Pemicu dipilih lewat 4 tab di halaman Sell:
+
+| Tab | Arti |
+|---|---|
+| Off | auto mati |
+| Habis Raid | saat kembali dari arena raid |
+| Interval | tiap 5/10/30/60 menit |
+| Tas Penuh | kapasitas Stash >= 98% atau label FULL |
+
+Semua mode mengeksekusi `sell.jualNonFavorit()` (item berbintang emas dilewati).
+
+Deteksi:
+- **Kembali raid**: `persist.read()` berisi `mode == "raid"` dan
+  `game.PlaceId ~= cfg.raidPlaceId`. Penanda `state.time` disimpan di
+  `sellLastReturn` agar hanya sekali per raid.
+- **Interval**: `os.time() - cfg.sellLastAt >= cfg.sellInterval`.
+  Saat interval baru dipilih (`lastAt == 0`), mulai hitung dari sekarang.
+- **Tas penuh**: `Menu.Stash.Counter.Count` ("787 / 1,400") + `Counter.Label.Visible`.
+
+Pengaman:
+- Tidak pernah jalan di place arena (`cfg.raidPlaceId`).
+- Tidak jalan bila panel/dialog sedang terbuka atau proses jual lain aktif
+  (`sell._busy`).
+- Loop 5 detik, mulai 8 detik setelah script dimuat.
+- Pengaturan auto disimpan di `orvix_sell_db.json` bagian `auto`.

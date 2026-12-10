@@ -424,3 +424,128 @@ local function profileHeader(page)
 	return card
 end
 
+
+-- ------------------------------------------------------------
+-- DAFTAR CENTANG (checklist) di dalam kotak.
+-- Mengembalikan objek: Add(text, checked, onClick), Clear(), SetHeight(h).
+-- Dipakai halaman Sell untuk memilih item per kategori.
+-- ------------------------------------------------------------
+local function checkListRow(parent, height)
+	rowCount[parent] = rowCount[parent] + 1
+	local sf = new("ScrollingFrame", {
+		Parent = parent, LayoutOrder = rowCount[parent],
+		BackgroundColor3 = C.card, BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, height or 200),
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollBarThickness = 3, ScrollBarImageColor3 = C.line,
+	})
+	corner(sf, 8)
+	new("UIPadding", {
+		Parent = sf, PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
+		PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4),
+	})
+	new("UIListLayout", {
+		Parent = sf, Padding = UDim.new(0, 2),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	})
+
+	local n = 0
+	local api = {Frame = sf}
+
+	function api.Clear()
+		for _, c in ipairs(sf:GetChildren()) do
+			if c:IsA("TextButton") then c:Destroy() end
+		end
+		n = 0
+	end
+
+	function api.Add(text, checked, onClick)
+		n = n + 1
+		local b = new("TextButton", {
+			Parent = sf, LayoutOrder = n, AutoButtonColor = false,
+			Size = UDim2.new(1, 0, 0, 22), BorderSizePixel = 0,
+			BackgroundColor3 = checked and C.accent or C.card,
+			Font = Enum.Font.Gotham, TextSize = 11,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = C.ink,
+			Text = "  " .. (checked and "[x] " or "[ ] ") .. tostring(text),
+		})
+		track(b.MouseButton1Click:Connect(function()
+			local ok, err = pcall(onClick, b)
+			if not ok then warn("[Orvix] Checklist error: " .. tostring(err)) end
+		end))
+		return b
+	end
+
+	function api.SetHeight(h)
+		sf.Size = UDim2.new(1, 0, 0, h)
+	end
+
+	return api
+end
+-- ------------------------------------------------------------
+-- DERETAN TAB HORIZONTAL (tanpa dropdown).
+-- options = array nama; onPick(name) dipanggil saat diklik.
+-- Mengembalikan api.Set(activeName) untuk menyorot tab aktif.
+-- ------------------------------------------------------------
+local function tabRow(parent, options, onPick)
+	rowCount[parent] = rowCount[parent] + 1
+	local wrap = new("Frame", {
+		Parent = parent, LayoutOrder = rowCount[parent],
+		BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 30),
+	})
+	new("UIGridLayout", {
+		Parent = wrap,
+		CellSize = UDim2.new(0.25, -5, 1, 0),
+		CellPadding = UDim2.fromOffset(6, 0),
+		FillDirection = Enum.FillDirection.Horizontal,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	})
+
+	local api = {buttons = {}}
+	local nameOf = {}
+
+	local function setActive(name)
+		for _, b in ipairs(api.buttons) do
+			local on = (nameOf[b] == name)
+			tween(b, {BackgroundColor3 = on and C.accent or C.card}, 0.12)
+			b.TextColor3 = on and C.ink or C.muted
+		end
+	end
+
+	for i, name in ipairs(options) do
+		local b = new("TextButton", {
+			Parent = wrap, LayoutOrder = i, Text = tostring(name),
+			BackgroundColor3 = C.card, BorderSizePixel = 0,
+			AutoButtonColor = false,
+			Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.muted,
+		})
+		corner(b, 8)
+		nameOf[b] = name
+		api.buttons[#api.buttons + 1] = b
+		track(b.MouseButton1Click:Connect(function()
+			setActive(name)
+			if onPick then
+				local ok, err = pcall(onPick, name)
+				if not ok then warn("[Orvix] Tab error: " .. tostring(err)) end
+			end
+		end))
+	end
+
+	api.Set = setActive
+	api.Frame = wrap
+	return api
+end
+
+-- Judul kecil di atas deretan tab (agar baris tidak tertukar).
+local function captionRow(parent, text)
+	rowCount[parent] = rowCount[parent] + 1
+	return new("TextLabel", {
+		Parent = parent, LayoutOrder = rowCount[parent],
+		BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 14),
+		Font = Enum.Font.GothamBold, TextSize = 9,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = C.muted, Text = string.upper(text),
+	})
+end

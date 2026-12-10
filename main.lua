@@ -26,4 +26,5 @@
 --@include core/63_mob_scan.lua
 --@include core/64_raid_step.lua
 --@include core/65_asura_farm.lua
+--@include core/66_sell.lua
 --@include core/99_start.lua
