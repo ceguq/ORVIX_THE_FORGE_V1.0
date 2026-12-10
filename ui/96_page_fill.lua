@@ -132,8 +132,6 @@ do
 
 	-- Deklarasi maju: tab memanggil refresh saat diklik.
 	local refreshSellList
-	local intCap
-	local intTabs
 
 	-- Kategori: 4 kotak memanjang ke samping (tanpa dropdown),
 	-- diletakkan tepat di bawah baris Database.
@@ -145,56 +143,6 @@ do
 		if refreshSellList then refreshSellList() end
 	end)
 
-	-- Pemicu auto sell. Hanya berjalan bila toggle Sell = ON.
-	local AUTO_KEYS = {
-		["Off"] = "off", ["Sebelum Raid"] = "pre",
-		["Interval"] = "interval", ["Tas Penuh"] = "full",
-	}
-	local AUTO_LABEL = {off = "Off", pre = "Sebelum Raid",
-		interval = "Interval", full = "Tas Penuh"}
-	local function autoLabel()
-		return AUTO_LABEL[cfg.sellAuto] or "Off"
-	end
-	captionRow(bSell, "Auto sell saat")
-	-- Deklarasi maju: callback di bawah memakai autoTabs.Set.
-	local autoTabs
-	autoTabs = tabRow(bSell,
-		{"Off", "Sebelum Raid", "Interval", "Tas Penuh"}, function(name)
-			cfg.sellAuto = AUTO_KEYS[name] or "off"
-			if sell and sell.save then pcall(sell.save) end
-			autoTabs.Set(name)
-			-- Baris interval hanya relevan pada mode Interval.
-			if intCap then intCap.Visible = (cfg.sellAuto == "interval") end
-			if intTabs then
-				intTabs.Frame.Visible = (cfg.sellAuto == "interval")
-			end
-			if refreshSellList then refreshSellList() end
-			logForge("Sell auto: " .. tostring(name))
-		end)
-	autoTabs.Set(autoLabel())
-
-	-- Interval (berlaku saat pemicu = Interval).
-	intCap = captionRow(bSell, "Interval")
-	local INT_VAL = {["5 mnt"] = 300, ["10 mnt"] = 600,
-		["30 mnt"] = 1800, ["60 mnt"] = 3600}
-	local function intLabel()
-		local cur = tonumber(cfg.sellInterval) or 600
-		for lbl, v in pairs(INT_VAL) do
-			if v == cur then return lbl end
-		end
-		return "10 mnt"
-	end
-	intTabs = tabRow(bSell, {"5 mnt", "10 mnt", "30 mnt", "60 mnt"},
-		function(name)
-			cfg.sellInterval = INT_VAL[name] or 600
-			if sell and sell.save then pcall(sell.save) end
-			intTabs.Set(name)
-			if refreshSellList then refreshSellList() end
-			logForge("Sell auto interval: " .. tostring(name))
-		end)
-	intTabs.Set(intLabel())
-	intCap.Visible = (cfg.sellAuto == "interval")
-	intTabs.Frame.Visible = (cfg.sellAuto == "interval")
 
 	local sellList = checkListRow(bSell, 180)
 
@@ -226,8 +174,9 @@ do
 		if #items == 0 then
 			sellList.Add("(belum ada data - tekan PINDAI KATALOG)", false, function() end)
 		end
-		setSellInfo(string.format("%s: %d item | dipilih %d | auto %s",
-			kat, #items, jumlahDipilih(), tostring(cfg.sellAuto)))
+		setSellInfo(string.format("%s: %d item | dipilih %d | auto jual saat masuk raid: %s",
+			kat, #items, jumlahDipilih(),
+			cfg.sellEnabled and "ON" or "OFF"))
 	end
 
 	-- Dipanggil ACTIONS["Kategori Item"] / perubahan tab.

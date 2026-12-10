@@ -704,7 +704,6 @@ end
 -- berulang saat retry/entry berkali-kali.
 function sell.praRaid()
 	if cfg.sellEnabled ~= true then return false end
-	if cfg.sellAuto ~= "pre" then return false end
 	if sell._inArena() then return false end
 	if sell._busy then return false end
 	local now = os.time()
@@ -797,12 +796,5 @@ if applySellCategory then
 	applySellCategory(SELL_CATEGORIES[cfg.sellCategory] or SELL_CATEGORIES[1])
 end
 
--- Loop auto sell. Diberi jeda awal 8 detik agar game selesai memuat
--- (terutama setelah kembali dari arena raid).
-task.spawn(function()
-	task.wait(5)
-	while true do
-		pcall(sell.autoTick)
-		task.wait(2)
-	end
-end)
+-- Tidak ada loop auto sell. Penjualan hanya dipicu dari
+-- raid.gotoCheckpoint() (sebelum masuk portal raid).
