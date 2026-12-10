@@ -8362,10 +8362,10 @@ end
 -- Loop auto sell. Diberi jeda awal 8 detik agar game selesai memuat
 -- (terutama setelah kembali dari arena raid).
 task.spawn(function()
-	task.wait(8)
+	task.wait(5)
 	while true do
 		pcall(sell.autoTick)
-		task.wait(5)
+		task.wait(2)
 	end
 end)
 -- ===== MULAI =====
