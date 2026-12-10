@@ -367,16 +367,18 @@ Pemicu dipilih lewat 4 tab di halaman Sell:
 | Tab | Arti |
 |---|---|
 | Off | auto mati |
-| Habis Raid | saat kembali dari arena raid |
+| Sebelum Raid | tepat sebelum masuk portal raid (jual dulu, baru teleport) |
 | Interval | tiap 5/10/30/60 menit |
 | Tas Penuh | kapasitas Stash >= 98% atau label FULL |
 
 Semua mode mengeksekusi `sell.jualNonFavorit()` (item berbintang emas dilewati).
 
 Deteksi:
-- **Kembali raid**: `persist.read()` berisi `mode == "raid"` dan
-  `game.PlaceId ~= cfg.raidPlaceId`. Penanda `state.time` disimpan di
-  `sellLastReturn` agar hanya sekali per raid.
+- **Sebelum Raid**: `raid.gotoCheckpoint()` memanggil `sell.praRaid()`
+  SEBELUM `RequestTeleport("Raids")`. Dibatasi sekali per 60 detik.
+  (Dulu memakai "kembali dari raid" lewat status mode di state file,
+  tetapi state itu juga ditulis saat mengubah tier/target tiket sehingga
+  auto sell terpicu salah. Deteksi itu sudah dihapus.)
 - **Interval**: `os.time() - cfg.sellLastAt >= cfg.sellInterval`.
   Saat interval baru dipilih (`lastAt == 0`), mulai hitung dari sekarang.
 - **Tas penuh**: `Menu.Stash.Counter.Count` ("787 / 1,400") + `Counter.Label.Visible`.

@@ -147,10 +147,10 @@ do
 
 	-- Pemicu auto sell. Hanya berjalan bila toggle Sell = ON.
 	local AUTO_KEYS = {
-		["Off"] = "off", ["Habis Raid"] = "raid",
+		["Off"] = "off", ["Sebelum Raid"] = "pre",
 		["Interval"] = "interval", ["Tas Penuh"] = "full",
 	}
-	local AUTO_LABEL = {off = "Off", raid = "Habis Raid",
+	local AUTO_LABEL = {off = "Off", pre = "Sebelum Raid",
 		interval = "Interval", full = "Tas Penuh"}
 	local function autoLabel()
 		return AUTO_LABEL[cfg.sellAuto] or "Off"
@@ -159,7 +159,7 @@ do
 	-- Deklarasi maju: callback di bawah memakai autoTabs.Set.
 	local autoTabs
 	autoTabs = tabRow(bSell,
-		{"Off", "Habis Raid", "Interval", "Tas Penuh"}, function(name)
+		{"Off", "Sebelum Raid", "Interval", "Tas Penuh"}, function(name)
 			cfg.sellAuto = AUTO_KEYS[name] or "off"
 			if sell and sell.save then pcall(sell.save) end
 			autoTabs.Set(name)

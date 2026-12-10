@@ -699,22 +699,37 @@ function sell._runAuto(reason)
 	return true
 end
 
+-- Jual non-favorit sebelum masuk portal raid (dipanggil dari
+-- raid.gotoCheckpoint). Dibatasi sekali per 60 detik agar tidak
+-- berulang saat retry/entry berkali-kali.
+function sell.praRaid()
+	if cfg.sellEnabled ~= true then return false end
+	if cfg.sellAuto ~= "pre" then return false end
+	if sell._inArena() then return false end
+	if sell._busy then return false end
+	local now = os.time()
+	if now - (tonumber(sell._lastPra) or 0) < 60 then return false end
+	sell._lastPra = now
+	sell._busy = true
+	logForge("Sell: pre-raid, jual non-favorit dulu")
+	local ok, err = pcall(sell.jualNonFavorit)
+	sell._busy = false
+	if not ok then
+		logForge("Sell: pre-raid error -> " .. tostring(err))
+		return false
+	end
+	return true
+end
+
 function sell.autoTick()
 	if not sell._autoEnabled() then return end
 	if sell._inArena() then return end
 
 	local mode = cfg.sellAuto
-	if mode == "raid" then
-		-- "Kembali dari raid" HANYA bila place sebelumnya arena dan
-		-- sekarang bukan arena. Dulu memakai status mode=raid di state
-		-- file, tetapi file itu juga ditulis saat mengubah tier/target
-		-- tiket, sehingga auto sell terpicu padahal raid belum jalan.
-		if sell._returnedFromRaid then
-			sell._returnedFromRaid = false
-			cfg.sellLastReturn = tostring(os.time())
-			sell.save()
-			sell._runAuto("kembali dari raid")
-		end
+	if mode == "pre" then
+		-- Dijalankan oleh raid.gotoCheckpoint() SEBELUM masuk portal,
+		-- bukan dari loop ini. Lihat sell.praRaid().
+		return
 	elseif mode == "interval" then
 		local now = os.time()
 		local last = tonumber(cfg.sellLastAt) or 0

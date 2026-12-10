@@ -152,6 +152,17 @@ function raid.gotoCheckpoint()
 	local root = getRoot()
 	if not root then return false end
 
+	-- Jual non-favorit DULU sebelum masuk portal raid.
+	-- (Dipicu hanya bila toggle Sell ON dan pemicu = "Sebelum Raid".)
+	if sell and sell.praRaid then
+		local okS, errS = pcall(sell.praRaid)
+		if not okS then
+			logForge("Sell: praRaid error -> " .. tostring(errS))
+		end
+		root = getRoot()
+		if not root then return false end
+	end
+
 	-- Sudah di portal? Hanya bisa dicek bila koordinat portal diketahui.
 	if raid.portalPos and raid.distanceToPortal() <= raid.portalTolerance then
 		logForge("Raid: sudah di portal, lewati checkpoint")
